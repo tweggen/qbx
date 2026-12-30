@@ -59,6 +59,17 @@
 //  U1 unknown: a tail context's unannounced wrap (the product anticipates a
 //     cycle wrap, QBX-487) - released.steady.wrap's departing step;
 //  QBX-509 product: pump.steady.seekaligngrow.
+//  QBX-501 (plan 61 M3, the take-over, A6 (ii); playback inv. 29 as
+//     amended): a kept adoption after a seek that cancelled a join mid-block
+//     no longer releases the cancelled member's tracks to the pump (which
+//     chased them there, the whole lane silent, and played the stale run's
+//     material at the release); the new member takes them over and the
+//     worker chases them. Re-pinned, P4 -> 0 (the pump class misses gone,
+//     O9 pump=0): arriving.cancelled.{arm,laggrow,lagshrink},
+//     rechased.cancelled.{arm,laggrow,lagshrink,shrinkgrow}. D3's P2=1000
+//     P3=1 stays, so the counts do not move: 134 cells, 62 pass, 72 fail.
+//     New, held and not pinned (P6): in every arriving/rechased .arm cell
+//     the arm's track is chased by the join worker, never by the pump.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -72,7 +83,7 @@
     { "arriving.inblock.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.reopened.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.arm", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
+    { "arriving.cancelled.arm", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "arriving.posted.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },   // D8 fixed (QBX-511)
@@ -82,12 +93,12 @@
     { "arriving.inblock.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.reopened.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.laggrow", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
+    { "arriving.cancelled.laggrow", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "arriving.posted.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "arriving.reopened.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
-    { "arriving.cancelled.lagshrink", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
+    { "arriving.cancelled.lagshrink", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "arriving.posted.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -112,7 +123,7 @@
     { "rechased.inblock.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.reopened.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "rechased.cancelled.arm", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
+    { "rechased.cancelled.arm", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "rechased.posted.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.inblock.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -122,12 +133,12 @@
     { "rechased.inblock.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.reopened.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "rechased.cancelled.laggrow", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
+    { "rechased.cancelled.laggrow", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "rechased.posted.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.inblock.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "rechased.reopened.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
-    { "rechased.cancelled.lagshrink", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
+    { "rechased.cancelled.lagshrink", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "rechased.posted.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.inblock.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -152,7 +163,7 @@
     { "rechased.inblock.shrinkgrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.shrinkgrow", "P1=0 P2=0/0/0 P3=2 P4=1 lock=0 to=0" },
     { "rechased.reopened.shrinkgrow", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
-    { "rechased.cancelled.shrinkgrow", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
+    { "rechased.cancelled.shrinkgrow", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "departing.posted.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
     { "departing.inblock.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
     { "departing.complete.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },

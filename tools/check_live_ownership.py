@@ -64,15 +64,20 @@ PINNED = {
     # before the table is remapped onto that plan); jobPartOnPump_()'s skip
     # of a part the tail plays; the hand-back's post-fade of a new child; the
     # owner mirror and the shadow check, which derive the table FROM
-    # membership (6).
-    "isTailMember": 17,
+    # membership (6). 19 since QBX-501 (plan 61 M3): maskCancelled_()'s two
+    # skips of a departing track (2: a cancelled member's tracks are masked,
+    # and its re-chases substituted, only where the pump would render them -
+    # a departing one is the tail's).
+    "isTailMember": 19,
     # 6: the flux's job block; the hand-back's line carry and post-fade (3);
     # the owner mirror and the shadow check (2).
     "isJobMember": 6,
-    # 3: its definition; the shadow check's conflict counter; the moved-
-    # mapping scan's skip of a job cancelled at the adoption (inv. 40's NOT
-    # COVERED state, kept from main).
-    "isJobProcessor_": 3,
+    # 2: its definition; the shadow check's conflict counter. (QBX-501, plan
+    # 61 M3, lowered from 3: the moved-mapping scan's skip of a job
+    # cancelled at the adoption is gone - that state is explicit now, the
+    # cancelled member's tracks masked by maskCancelled_() and Job-owned in
+    # the table until its worker lets go.)
+    "isJobProcessor_": 2,
 }
 
 

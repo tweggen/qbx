@@ -245,7 +245,9 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minTailDeferrals" ),
              QStringLiteral( "maxJoinCancels" ), QStringLiteral( "minJoinGrows" ),
              QStringLiteral( "minJoinArrivalMoves" ), QStringLiteral( "minJoinNewChildren" ),
-             QStringLiteral( "minAlignGrows" ), QStringLiteral( "maxAlignHoles" ) };
+             QStringLiteral( "minAlignGrows" ), QStringLiteral( "maxAlignHoles" ),
+             QStringLiteral( "minJoinHandIns" ), QStringLiteral( "minJoinTakeOvers" ),
+             QStringLiteral( "maxJoinClaimLagSteps" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -295,6 +297,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 jKids  = lm ? (qint64) lm->pumpJoinNewChildren() : 0;
     const qint64 aGrow  = lm ? (qint64) lm->pumpAlignGrows() : 0;       // QBX-493
     const qint64 aHole  = lm ? (qint64) lm->pumpAlignHoles() : 0;
+    const qint64 jIn    = lm ? (qint64) lm->pumpJoinHandIns() : 0;      // QBX-501
+    const qint64 jComb  = lm ? (qint64) lm->pumpJoinCombines() : 0;
+    const qint64 jTake  = lm ? (qint64) lm->pumpJoinTakeOvers() : 0;
+    const qint64 jLag   = lm ? (qint64) lm->pumpJoinMaxClaimLagSteps() : 0;
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -333,7 +339,11 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                                .arg( jArr ).arg( jKids )
                          // APPENDED (QBX-493, shell inv. 98 item 4 as amended).
                          + QStringLiteral( " alignGrows=%1 alignHoles=%2" )
-                               .arg( aGrow ).arg( aHole );
+                               .arg( aGrow ).arg( aHole )
+                         // APPENDED (QBX-501, playback inv. 29 as amended).
+                         + QStringLiteral( " joinHandIns=%1 joinCombines=%2 joinTakeOvers=%3 "
+                                           "joinMaxClaimLagSteps=%4" )
+                               .arg( jIn ).arg( jComb ).arg( jTake ).arg( jLag );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -373,6 +383,9 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "joinNewChildren", jKids, minJoinNewChildren_, -1 );
     check( "alignGrows", aGrow, minAlignGrows_, -1 );
     check( "alignHoles", aHole, -1, maxAlignHoles_ );
+    check( "joinHandIns", jIn, minJoinHandIns_, -1 );
+    check( "joinTakeOvers", jTake, minJoinTakeOvers_, -1 );
+    check( "joinMaxClaimLagSteps", jLag, -1, maxJoinClaimLagSteps_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -413,6 +426,9 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minJoinNewChildren", minJoinNewChildren_ );
     put( "minAlignGrows", minAlignGrows_ );
     put( "maxAlignHoles", maxAlignHoles_ );
+    put( "minJoinHandIns", minJoinHandIns_ );
+    put( "minJoinTakeOvers", minJoinTakeOvers_ );
+    put( "maxJoinClaimLagSteps", maxJoinClaimLagSteps_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -451,6 +467,9 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minJoinNewChildren_  = get( "minJoinNewChildren" );
     minAlignGrows_       = get( "minAlignGrows" );
     maxAlignHoles_       = get( "maxAlignHoles" );
+    minJoinHandIns_      = get( "minJoinHandIns" );
+    minJoinTakeOvers_    = get( "minJoinTakeOvers" );
+    maxJoinClaimLagSteps_ = get( "maxJoinClaimLagSteps" );
     return true;
 }
 

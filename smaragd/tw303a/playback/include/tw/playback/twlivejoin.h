@@ -46,13 +46,33 @@ namespace audio { class twPluginSlotProcessor; }
 //                            frontier and the consumers read the buffer
 //                            below it as for a running job
 //
-// Built and posted on the PUMP thread, in the call that adopts the kept plan
-// (its allocation is that adoption's); rendered by the WORKER; read by the
-// pump once Complete (so the buffer is never read while it is written), or,
-// reopened, below the frontier only (the frames there are final).
-class twLiveJoin final : public twLiveWorkerJob {
+//   Pending   -> Running    (QBX-501, plan 61 M3) CLAIMED: a MEMBER handed
+//                            in to a running job (twLiveJoinJob below) is
+//                            the pump's until the worker takes it from the
+//                            job's hand-in slot at a step boundary (claim())
+//   Pending   -> Cancelled  cancelled (or reclaimed) before the claim
+//
+// Built on the PUMP thread, in the call that adopts the kept plan (its
+// allocation is that adoption's), and handed to the worker as a MEMBER of a
+// twLiveJoinJob; rendered by the WORKER; read by the pump once THIS MEMBER is
+// Complete (so the buffer is never read while it is written), or, reopened,
+// below the frontier only (the frames there are final). Members of one job
+// are read, handed back and released each on its own (QBX-501).
+class twLiveJoin final : public twLiveWorkerJob,
+                         public std::enable_shared_from_this<twLiveJoin> {
 public:
-    enum class State : int { Running = 1, Complete = 2, Cancelled = 3 };
+    enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3 };
+
+    // QBX-501 (plan 61 §3.5): WHAT THE PUMP ALREADY KNOWS of a processor it
+    // must not ask (a track TAKEN OVER from a cancelled member whose worker
+    // may still be inside a block of it, or carried from a reclaimed one):
+    // whether it is a live-owned generator, and its channel count. The
+    // constructor asks a processor nothing it finds here.
+    struct Known {
+        const audio::twPluginSlotProcessor *proc = nullptr;
+        bool  gen = false;
+        idx_t ch  = 0;
+    };
 
     // `mask`: 1 for every track of `plan` the worker renders (the arriving
     // tracks and everything below them); `roots`: the masked tracks whose
@@ -80,26 +100,49 @@ public:
         idx_t         channels = 1;   // the track's width: what the pump adds
         int           track    = -1;  // in the plan the job was posted with
         int           slot     = -1;
+        idx_t         procCh   = 0;   // QBX-501: its channelCount(), 0 = ask it
     };
+    // QBX-501: `pending` - a member handed in through a job's slot (Pending
+    // until claimed); `known` - see Known; `forget` - processors whose
+    // continuity the WORKER forgets at the member's first step (a take-over:
+    // the pump must not call them while the cancelled member's worker may
+    // be inside one).
     twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, std::vector<int> roots,
                 offset_t from, offset_t want, const twLiveRenderState &pumpRs,
                 std::atomic<std::uint64_t> *preRolls, std::atomic<std::uint64_t> *preRollTracks,
                 std::atomic<std::uint64_t> *preRollFrames,
                 std::atomic<std::uint64_t> *preRollReruns,
-                std::vector<Rechase> rechase = {} );
+                std::vector<Rechase> rechase = {}, bool pending = false,
+                const std::vector<Known> *known = nullptr,
+                std::vector<audio::twPluginSlotProcessor *> forget = {} );
     ~twLiveJoin() override;
 
     twLiveJoin( const twLiveJoin & )            = delete;
     twLiveJoin &operator=( const twLiveJoin & ) = delete;
 
     State    state() const { return (State)state_.load( std::memory_order_acquire ); }
-    bool     finished() const { return state() != State::Running; }
+    bool     finished() const
+    { const State s = state(); return s == State::Complete || s == State::Cancelled; }
+    // Pending or Running: what the pump treats as "the worker has it".
+    bool     running() const { return !finished(); }
     // The worker will not touch the processors or the plan's masked state
     // again: not inside a block and not Running (cancel() first; then the
     // seq_cst pair in workerStep() decides, as twLiveTail::waitIdle's does).
     bool     idle() const
-    { return !busy_.load( std::memory_order_seq_cst ) && state() != State::Running; }
+    { return !busy_.load( std::memory_order_seq_cst ) && finished(); }
+    // Pending|Running -> Cancelled.
     void     cancel();
+    // WORKER (QBX-501): Pending -> Running at the claim; false when it was
+    // cancelled first (the worker then never renders it).
+    bool     claim();
+    // What this member's tracks hold, as the pump may pass it to a member
+    // that takes them over (Known): every processor of a masked track, its
+    // generator flag and (for a generator) its channel count. Pump thread.
+    void     knownProcs( std::vector<Known> &out ) const;
+    // Live instances, for the leak gate (QBX-501).
+    static long instancesForTest();
+    // The processors forgotten at the first step (QBX-501), for a gate.
+    std::uint64_t startForgets() const { return startForgets_.load( std::memory_order_relaxed ); }
 
     offset_t from() const      { return from_; }
     offset_t want() const      { return want_; }
@@ -249,6 +292,9 @@ public:
 
     // twLiveWorkerJob (the worker thread).
     bool     workerStep( const twLivePlan &plan ) override;
+    // QBX-501: one step without the nap (the job decides whom to step next
+    // when this one only waits): `nap` says it did nothing but wait.
+    bool     stepOnce( const twLivePlan &plan, bool &nap ) { return renderStep_( plan, nap ); }
     bool     workerActive() const override { return state() == State::Running; }
     bool     workerFinished() const override { return finished(); }
     void     workerCancel() override { cancel(); }
@@ -303,6 +349,7 @@ private:
         int   track    = -1;     // in the job's plan
         int   slot     = -1;
         idx_t channels = 1;      // the track's width (what its chain carries)
+        idx_t pch      = 1;      // QBX-501: its channelCount()
     };
     std::vector<Arrival>                          arr_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> alag_;
@@ -336,6 +383,10 @@ private:
     std::atomic<std::uint64_t>        missingFrames_{ 0 };
 
     std::atomic<int>      state_{ (int)State::Running };
+    // QBX-501: the take-over's processors, forgotten at the first step.
+    std::vector<audio::twPluginSlotProcessor *> forget_;
+    bool                                        started_ = false;
+    std::atomic<std::uint64_t>                  startForgets_{ 0 };
     std::atomic<offset_t> written_{ 0 };
     std::atomic<offset_t> pumpAt_{ 0 };
     std::atomic<bool>     gaveUp_{ false };
@@ -356,6 +407,78 @@ private:
     std::atomic<std::uint64_t> frames_{ 0 };
     std::atomic<std::uint64_t> frozenMisses_{ 0 };
     std::atomic<std::uint64_t> shortfalls_{ 0 };
+};
+
+// QBX-501 (plan 61 M3, §3.5; playback inv. 29): THE JOIN JOB - the members
+// the join worker renders, interleaved. The worker is posted this job; the
+// pump makes a member (a twLiveJoin with its own plan) at each kept
+// adoption that brings arrivals or re-chases, and HANDS IT IN through one
+// slot: an unclaimed member is the pump's (it may take it back, reclaim(),
+// to combine it with a newer arrival, or on a cancel); the worker CLAIMS it
+// at its next step boundary (exchange), so a member is never added to the
+// arrays of a member the worker is inside. Members never leave the job; the
+// pump reads, hands back and releases each on its own.
+//
+// THE PICK RULE (§3.6): at each step, the claimed members still Running, by
+// class - a member with re-chases (a staying generator, sounding before)
+// first, then arriving ones - round-robin within a class; a member that
+// only waits (napping ahead of the pump) yields to the next. THE RESPONSE
+// BOUND's first term: a member handed in is claimed before the worker
+// starts another step, so at most the ONE step it is inside runs first
+// (maxClaimLagSteps() <= 1).
+class twLiveJoinJob final : public twLiveWorkerJob {
+public:
+    static constexpr std::size_t kMaxMembers = 16;
+
+    twLiveJoinJob();
+    ~twLiveJoinJob() override;
+    twLiveJoinJob( const twLiveJoinJob & )            = delete;
+    twLiveJoinJob &operator=( const twLiveJoinJob & ) = delete;
+
+    struct HandIn {
+        std::shared_ptr<twLiveJoin>       member;
+        std::shared_ptr<const twLivePlan> plan;
+        std::uint64_t                     stepsAt = 0;
+    };
+
+    // PUMP: publish `m` (Pending) with its plan. False when the slot is
+    // full or the job holds kMaxMembers. The caller re-posts the job.
+    bool handIn( std::shared_ptr<twLiveJoin> m, std::shared_ptr<const twLivePlan> plan );
+    // PUMP: take back the unclaimed member (null once the worker has it).
+    std::unique_ptr<HandIn> reclaim();
+    bool slotFull() const { return slot_.load( std::memory_order_acquire ) != nullptr; }
+    bool full() const { return handed_.load( std::memory_order_relaxed ) >= kMaxMembers; }
+    // Members claimed (worker-written).
+    std::size_t members() const { return n_.load( std::memory_order_acquire ); }
+    // Whether every member claimed is finished and none waits in the slot.
+    bool allFinished() const;
+
+    bool          workerStep( const twLivePlan &plan ) override;
+    bool          workerActive() const override;
+    bool          workerFinished() const override { return allFinished(); }
+    void          workerCancel() override;
+    std::uint64_t workerProgress() const override;
+
+    std::uint64_t claims() const        { return claims_.load( std::memory_order_relaxed ); }
+    std::uint64_t steps() const         { return steps_.load( std::memory_order_acquire ); }
+    std::uint64_t maxClaimLagSteps() const { return maxLag_.load( std::memory_order_relaxed ); }
+    std::uint64_t claimLagSteps() const { return lagSum_.load( std::memory_order_relaxed ); }
+    static long instancesForTest();
+
+private:
+    void claim_();
+
+    std::atomic<HandIn *>             slot_{ nullptr };
+    std::shared_ptr<twLiveJoin>       mem_[kMaxMembers];   // worker-written at the claim
+    std::shared_ptr<const twLivePlan> plan_[kMaxMembers];
+    std::atomic<twLiveJoin *>         memAt_[kMaxMembers]; // the same, for any thread
+    std::atomic<std::size_t>          n_{ 0 };
+    std::atomic<std::size_t>          handed_{ 0 };        // hand-ins accepted (pump)
+    std::size_t                       rr_[2] = { 0, 0 };
+    std::atomic<std::uint64_t>        steps_{ 0 };
+    std::atomic<std::uint64_t>        claims_{ 0 };
+    std::atomic<std::uint64_t>        maxLag_{ 0 };
+    std::atomic<std::uint64_t>        lagSum_{ 0 };
 };
 
 #endif  // _TW_LIVE_JOIN_H_

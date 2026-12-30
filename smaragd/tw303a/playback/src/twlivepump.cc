@@ -307,8 +307,10 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // renders the track's other material on every block, and adds the
     // worker's buffer where the generator would have played. The loop below
     // leaves such a processor alone (its insert override in the owner table,
-    // inv. 43: mayRender() is false for it); one join at a time, so
-    // with a job in flight a re-chase is made here as before.
+    // inv. 43: mayRender() is false for it). QBX-501 (plan 61 M3): with a
+    // job in flight the arrival or re-chase is a NEW MEMBER of it, handed in
+    // through the job's slot; what decideJoin() refuses (a full job, a
+    // combine source partly a tail's) is chased here as before.
     if( !keepRun ) cancelJoin( plan, "the timeline moves" );
     else if( plan.transport.playing ) (void)decideJoin( plan, want );
     if( !keepRun )
@@ -765,16 +767,14 @@ bool LiveGraphPump::renderOneBlock_()
                     // move). The lock-free tests first: a processor the job
                     // holds is not this pump's to ask about, and one it never
                     // rendered (an arrival) has no move to chase.
-                    // QBX-500 (inv. 43): the owner table's answer - plus,
-                    // for this scan alone, a job cancelled AT this adoption
-                    // (adoptJoin()'s refusal): its tracks are the pump's in
-                    // the table while its worker may still be inside a block
-                    // of them (inv. 40's NOT COVERED), and main never asked
-                    // their lock here. M3 decides that state.
+                    // QBX-500 (inv. 43): the owner table's answer alone.
+                    // QBX-501 (plan 61 M3): a member cancelled AT this
+                    // adoption (adoptJoin()'s refusal) keeps every track
+                    // that holds one of its processors masked - the job's in
+                    // the table - until its worker lets go (maskCancelled_()),
+                    // so the table answers for it too.
                     if( !sp ) continue;
-                    if( !mayRender( (int)ti, sp.get() ) ||
-                        ( joinCancelled_ && isJobProcessor_( sp.get() ) ) )
-                        continue;
+                    if( !mayRender( (int)ti, sp.get() ) ) continue;
                     if( !sp->liveOwned() ) continue;
                     if( !renderedBefore( sp.get() ) ) continue;
                     if( !sp->isGenerator() || keptMapping( *held_, t, k ) ) continue;
@@ -1064,17 +1064,19 @@ bool LiveGraphPump::renderOneBlock_()
                 wasPlaying_ = playing;
                 applied     = true;
             }
-            if( join_ && !joinDone_ && !joinCancelled_ &&
-                join_->state() == twLiveJoin::State::Running ) {
+            // QBX-501: each member the worker has (or is about to claim).
+            for( std::size_t mi = 0; mi < kJoinMembers; ++mi ) {
+                const JoinMember &jm = jm_[mi];
+                if( !jm.live() || jm.cancelled || !jm.join->running() ) continue;
                 const offset_t bpos = ( reposition || catchUp ) ? want : nextPos_;
-                join_->setPumpAt( bpos );
+                jm.join->setPumpAt( bpos );
                 // QBX-488: only for a part the pump plays itself. QBX-490:
-                // and at any block a REOPENED job has not written yet (the
+                // and at any block a REOPENED member has not written yet (the
                 // pump plays its buffer).
-                const bool reopenedShort = join_->reopened() &&
-                                           bpos + (offset_t)block > join_->written();
-                if( ( bpos == join_->want() || reopenedShort ) && bpos - nf >= (offset_t)block &&
-                    jobPartOnPump_() ) {
+                const bool reopenedShort = jm.join->reopened() &&
+                                           bpos + (offset_t)block > jm.join->written();
+                if( ( bpos == jm.join->want() || reopenedShort ) && bpos - nf >= (offset_t)block &&
+                    jobPartOnPump_( mi ) ) {
                     joinWaits_.fetch_add( 1, std::memory_order_relaxed );
                     return false;
                 }
@@ -1391,8 +1393,9 @@ bool LiveGraphPump::workerOwnsLine( const twLivePlan *src, const twLivePlan::Del
     // The join worker's: a job track's line in the plan the job renders,
     // until the job is handed back (joinBlockAt(), which moves it then) or
     // let go.
-    if( join_ && !joinDone_ && joinPlan_.get() == src && t < join_->mask().size() && join_->mask()[t] )
-        return true;
+    for( const JoinMember &m : jm_ )
+        if( m.live() && m.plan.get() == src && t < m.join->mask().size() && m.join->mask()[t] )
+            return true;
     // The tail worker's: a masked track's line in the plan it was handed.
     if( tailPlan_.get() == src && src->isTailMember( l.track ) ) return true;
     return false;
@@ -1567,43 +1570,54 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
         std::vector<twLiveTail::JoinRechase> takeR;
         std::vector<twLiveTail::JoinRoot>    takeT;
         std::vector<float>                   fadeOut;
-        if( join_ && !joinDone_ && !joinCancelled_ && tailJoinOf_ == nullptr &&
-            join_->state() != twLiveJoin::State::Cancelled ) {
-            const std::vector<twLiveJoin::Rechase> &rc = join_->rechases();
-            const bool fadeHere = !rechaseFadedOut_ && at == join_->want() && rechaseFadeN_ > 0;
-            for( std::size_t e = 0; e < rc.size() && e < rechaseOwner_.size(); ++e ) {
-                if( rechaseOwner_[e] != 1 ) continue;
+        // QBX-501: the ONE member a tail takes parts of (adoptJoin() lets
+        // one claim it): the one whose parts are marked the tail's.
+        int ai = -1;
+        for( std::size_t i = 0; i < kJoinMembers && ai < 0; ++i ) {
+            const JoinMember &m = jm_[i];
+            if( !m.live() || m.cancelled || m.tailJoinOf ||
+                m.join->state() == twLiveJoin::State::Cancelled )
+                continue;
+            for( char o : m.rechaseOwner ) if( o == 1 ) ai = (int)i;
+            for( char o : m.rootOwner )    if( o == 1 ) ai = (int)i;
+        }
+        if( ai >= 0 ) {
+            JoinMember &M = jm_[(std::size_t)ai];
+            const std::vector<twLiveJoin::Rechase> &rc = M.join->rechases();
+            const bool fadeHere = !M.rechaseFadedOut && at == M.join->want() && M.rechaseFadeN > 0;
+            for( std::size_t e = 0; e < rc.size() && e < M.rechaseOwner.size(); ++e ) {
+                if( M.rechaseOwner[e] != 1 ) continue;
                 twLiveTail::JoinRechase jr;
                 jr.e     = e;
-                jr.track = rechaseTailTrack_[e];
-                jr.slot  = rechaseTailSlot_[e];
-                jr.fade  = fadeHere && e < rechaseFadeOk_.size() && rechaseFadeOk_[e];
-                jr.ramp  = e < rechaseRamp_.size() ? rechaseRamp_[e] : 0u;
+                jr.track = M.rechaseTailTrack[e];
+                jr.slot  = M.rechaseTailSlot[e];
+                jr.fade  = fadeHere && e < M.rechaseFadeOk.size() && M.rechaseFadeOk[e];
+                jr.ramp  = e < M.rechaseRamp.size() ? M.rechaseRamp[e] : 0u;
                 if( jr.fade ) {
-                    const float *src = rechaseFadeOut_.data() + e * rechaseWidest_ * (std::size_t)rechaseFadeN_;
+                    const float *src = M.rechaseFadeOut.data() + e * M.rechaseWidest * (std::size_t)M.rechaseFadeN;
                     fadeOut.insert( fadeOut.end(), src,
-                                    src + (std::size_t)rc[e].channels * (std::size_t)rechaseFadeN_ );
+                                    src + (std::size_t)rc[e].channels * (std::size_t)M.rechaseFadeN );
                 }
                 takeR.push_back( jr );
             }
-            const std::vector<int> &jroots = join_->roots();
-            const std::vector<char> &jmask = join_->mask();
-            for( std::size_t r = 0; r < jroots.size() && r < rootOwner_.size(); ++r ) {
-                if( rootOwner_[r] != 1 || !joinPlan_ ) continue;
+            const std::vector<int> &jroots = M.join->roots();
+            const std::vector<char> &jmask = M.join->mask();
+            for( std::size_t r = 0; r < jroots.size() && r < M.rootOwner.size(); ++r ) {
+                if( M.rootOwner[r] != 1 || !M.plan ) continue;
                 twLiveTail::JoinRoot jt;
                 jt.r     = r;
-                jt.track = rootTailTrack_[r];
-                jt.ramp  = r < joinRootFade_.size() ? joinRootFade_[r] : 0u;
+                jt.track = M.rootTailTrack[r];
+                jt.ramp  = r < M.rootFade.size() ? M.rootFade[r] : 0u;
                 // The root and everything under it, by first insert.
-                for( std::size_t j = 0; j < jmask.size() && j < joinPlan_->tracks.size(); ++j ) {
+                for( std::size_t j = 0; j < jmask.size() && j < M.plan->tracks.size(); ++j ) {
                     if( !jmask[j] ) continue;
                     int q = (int)j;
                     while( q >= 0 && q != jroots[r] ) {
-                        const int par = joinPlan_->tracks[(std::size_t)q].parent;
+                        const int par = M.plan->tracks[(std::size_t)q].parent;
                         q = ( par > q && (std::size_t)par < jmask.size() && jmask[(std::size_t)par] ) ? par : -1;
                     }
                     if( q != jroots[r] ) continue;
-                    const audio::twPluginSlotProcessor *p0 = firstInsertOf( joinPlan_->tracks[j] );
+                    const audio::twPluginSlotProcessor *p0 = firstInsertOf( M.plan->tracks[j] );
                     for( std::size_t ti = 0; ti < held_->tracks.size() && p0; ++ti )
                         if( firstInsertOf( held_->tracks[ti] ) == p0 ) {
                             jt.sub.emplace_back( (int)ti, (int)j );
@@ -1614,35 +1628,46 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             }
         }
         if( !takeR.empty() || !takeT.empty() ) {
-            // The pump may have played the job's buffer already (the job
-            // was Complete before this plan): the tail continues its fade-in.
-            tailLive_->attachJoin( join_, joinPlan_, std::move( takeR ), std::move( takeT ), *held_,
-                                   std::move( fadeOut ), rechaseFadeN_,
-                                   /*pumpHeard=*/joinFirst_ >= 0, /*pumpFade=*/joinFade_ );
+            // The pump may have played the member's buffer already (it was
+            // Complete before this plan): the tail continues its fade-in.
+            JoinMember &M = jm_[(std::size_t)ai];
+            tailLive_->attachJoin( M.join, M.plan, std::move( takeR ), std::move( takeT ), *held_,
+                                   std::move( fadeOut ), M.rechaseFadeN,
+                                   /*pumpHeard=*/M.first >= 0, /*pumpFade=*/M.fade );
             if( tailLive_->joinHeld() ) {
-                tailJoinOf_ = tailLive_;
+                M.tailJoinOf = tailLive_;
                 tailJoins_.fetch_add( 1, std::memory_order_relaxed );
                 TW_LOGI( "playback", "[live] tail: the departing track's part of the join worker's "
                          "job goes on there; the tail plays its buffer up to its frontier" );
             }
-        } else if( join_ && !joinDone_ ) {
-            bool overlap = false;
-            for( std::size_t ti = 0; ti < held_->tracks.size() && !overlap; ++ti ) {
+        } else if( joinLive_() ) {
+            // A departing track a member still renders (QBX-501: the members
+            // it belongs to, by the table's job id) cancels THAT member; the
+            // hand-off waits until its worker lets go.
+            std::array<char, kJoinMembers> hit{};
+            for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
                 if( !held_->isTailMember( (int)ti ) ) continue;
-                for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : held_->tracks[ti].inserts )
-                    if( sp && mayRender( (int)ti, sp.get(), twLiveOwner::Join ) ) {
-                        overlap = true;
-                        break;
-                    }
-            }
-            if( overlap ) {
-                cancelJoin( *held_, "a track it renders departs" );
-                if( !joinDone_ ) {
-                    tailDeferrals_.fetch_add( 1, std::memory_order_relaxed );
-                    TW_LOGD( "playback", "[live] tail: hand-off deferred until the join worker "
-                             "lets go of a departing track's processor" );
-                    return;
+                for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : held_->tracks[ti].inserts ) {
+                    if( !sp || !mayRender( (int)ti, sp.get(), twLiveOwner::Join ) ) continue;
+                    const int o = owners_.findOverride( sp.get() );
+                    const twLiveOwnerEntry e = o >= 0 ? owners_.overrideEntry( (std::size_t)o )
+                                                      : owners_.track( ti );
+                    for( std::size_t i = 0; i < kJoinMembers; ++i )
+                        if( jm_[i].live() && jm_[i].job == e.job ) hit[i] = 1;
                 }
+            }
+            bool wait = false;
+            for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+                if( !hit[i] ) continue;
+                cancelMember_( i, "a track it renders departs" );
+                if( jm_[i].join->idle() ) releaseJoin( i, *held_, /*forget=*/true );
+                if( jm_[i].live() ) wait = true;
+            }
+            if( wait ) {
+                tailDeferrals_.fetch_add( 1, std::memory_order_relaxed );
+                TW_LOGD( "playback", "[live] tail: hand-off deferred until the join worker "
+                         "lets go of a departing track's processor" );
+                return;
             }
         }
         if( tailLive_->handOff( at, *held_, rs_, /*reposition=*/seek ) ) {
@@ -2142,6 +2167,87 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
 
 // ------------------------------------------------------------------ the join
 
+// QBX-501 (plan 61 M3): MEMBERSHIP of the job's members. A member's
+// processors are those of its tracks (twLiveJoin::processors()) and its
+// re-chased generators, less what a newer member TOOK OVER from it.
+bool LiveGraphPump::joinLive_() const
+{
+    for( const JoinMember &m : jm_ ) if( m.live() ) return true;
+    return false;
+}
+
+bool LiveGraphPump::memberTaken_( std::size_t i, const audio::twPluginSlotProcessor *p ) const
+{
+    for( const audio::twPluginSlotProcessor *q : jm_[i].taken ) if( q == p ) return true;
+    return false;
+}
+
+int LiveGraphPump::procMemberOf_( const audio::twPluginSlotProcessor *p ) const
+{
+    if( !p ) return -1;
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        const JoinMember &m = jm_[i];
+        if( !m.live() || memberTaken_( i, p ) ) continue;
+        for( const audio::twPluginSlotProcessor *q : m.join->processors() )
+            if( q == p ) return (int)i;
+    }
+    return -1;
+}
+
+int LiveGraphPump::rechaseMemberOf_( const audio::twPluginSlotProcessor *p ) const
+{
+    if( !p ) return -1;
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        const JoinMember &m = jm_[i];
+        if( !m.live() ) continue;
+        const std::vector<twLiveJoin::Rechase> &rc = m.join->rechases();
+        for( std::size_t e = 0; e < rc.size(); ++e )
+            if( rc[e].proc.get() == p && !( e < m.rechTaken.size() && m.rechTaken[e] ) ) return (int)i;
+    }
+    return -1;
+}
+
+int LiveGraphPump::joinStateForTest() const
+{
+    bool anyLive = false;
+    for( const JoinMember &m : jm_ ) if( m.live() ) anyLive = true;
+    bool any = false, running = false, allCancelled = true;
+    for( const JoinMember &m : jm_ ) {
+        if( !m.join || ( anyLive && m.done ) ) continue;
+        any = true;
+        const twLiveJoin::State s = m.join->state();
+        if( s == twLiveJoin::State::Pending || s == twLiveJoin::State::Running ) running = true;
+        if( s != twLiveJoin::State::Cancelled ) allCancelled = false;
+    }
+    if( !any ) return 0;
+    if( running ) return 1;
+    return allCancelled ? 3 : 2;
+}
+
+int LiveGraphPump::joinMembersForTest() const
+{
+    int n = 0;
+    for( const JoinMember &m : jm_ ) if( m.live() ) ++n;
+    return n;
+}
+
+std::uint64_t LiveGraphPump::joinMaxClaimLagSteps() const
+{
+    return joinClaimLagDone_.load( std::memory_order_relaxed );
+}
+
+std::uint64_t LiveGraphPump::joinClaimsForTest() const
+{
+    return joinClaimsDone_.load( std::memory_order_relaxed ) + ( jjob_ ? jjob_->claims() : 0u );
+}
+
+std::uint64_t LiveGraphPump::joinStartForgetsForTest() const
+{
+    std::uint64_t n = joinStartForgetsDone_.load( std::memory_order_relaxed );
+    for( const JoinMember &m : jm_ ) if( m.join ) n += m.join->startForgets();
+    return n;
+}
+
 // QBX-460 (playback inv. 29; the author's `live-heavy-chase-off-critical-
 // path`): WHICH ARRIVING TRACKS THE JOIN WORKER TAKES, at a kept reposition
 // while playing (applyReposition(), the call that adopts the plan). A track is
@@ -2152,29 +2258,105 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
 // child of it is the join's too (the worker renders whole subtrees: no track
 // is ever summed from both threads' scratch). Of those, a ROOT - one whose
 // parent is not the join's - is taken only when something under it is a
-// GENERATOR (what has a chase to make); the rest stay on the pump's path. One
-// join at a time: an arrival while one is in flight is chased on the pump as
-// before. No worker (a synchronous harness without setJoinStepForTest()): no
-// join. Fills rs_.joinMask, makes and posts the job; true when it did.
+// GENERATOR (what has a chase to make), and only when its parent is the
+// pump's (QBX-501: a new child under a track a member renders stays on the
+// pump, QBX-492); the rest stay on the pump's path. No worker (a synchronous
+// harness without setJoinStepForTest()): no join.
+//
+// QBX-501 (plan 61 M3, §3.5; inv. 29 as amended): A SECOND ARRIVAL JOINS THE
+// RUNNING JOIN. Each call builds a NEW MEMBER with this plan; while a job
+// runs (a member not cancelled), it is HANDED IN through the job's slot and
+// the job re-posted (the worker may have let it go: every member finished),
+// else a new job is posted with it. A member still unclaimed in the slot is
+// taken back first and COMBINED: its tracks and re-chases are carried into
+// this one (if the worker claimed it meanwhile, this one is handed in on its
+// own). A member CANCELLED while its worker may still be inside a block of
+// its tracks (they stay masked, the job's) is TAKEN OVER (A6 (ii)): its
+// tracks that qualify join this member as fresh arrivals - the pump asks
+// them nothing (no isGenerator(), channelCount(), forgetContinuity(), fade-
+// out render: what it needs is the cancelled member's own lists, Known) and
+// the worker forgets their continuity at this member's first step. Fills the
+// member, rs_.joinMask / joinOf_, posts or hands in; true when it did.
 bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
 {
     if( !( joinWorker_.running() || joinStepForTest_ ) ) return false;
-    if( join_ && !joinDone_ ) return false;
     const std::size_t n = plan.tracks.size();
-    if( rs_.joinMask.size() != n || joinTmp_.size() != n || held_.get() != &plan ) return false;
-    std::vector<char> &m = rs_.joinMask;
-    std::fill( m.begin(), m.end(), 0 );
+    if( rs_.joinMask.size() != n || joinTmp_.size() != n || joinOf_.size() != n ||
+        held_.get() != &plan )
+        return false;
+    int mi = -1;
+    for( std::size_t i = 0; i < kJoinMembers; ++i )
+        if( !jm_[i].join ) { mi = (int)i; break; }
+    if( mi < 0 ) return false;   // every member in use: the pump chases, as before M3
+    bool runningJob = false;
+    for( const JoinMember &x : jm_ ) if( x.live() && !x.cancelled ) runningJob = true;
+    if( !jjob_ ) runningJob = false;
+    if( runningJob && jjob_->full() ) return false;   // the job holds kMaxMembers: the pump chases
+    // THE SLOT FULL: the unclaimed member is taken back, to be combined.
+    int combine = -1;
+    std::unique_ptr<twLiveJoinJob::HandIn> back;
+    if( runningJob && jjob_->slotFull() ) {
+        back = jjob_->reclaim();
+        if( back )
+            for( std::size_t i = 0; i < kJoinMembers; ++i )
+                if( jm_[i].live() && jm_[i].join == back->member ) { combine = (int)i; break; }
+        if( back && combine < 0 ) back.reset();   // (not one of ours: let it go)
+    }
+    auto putBack = [&] {
+        if( back ) (void)jjob_->handIn( back->member, back->plan );
+        back.reset();
+    };
+    // The members this one may carry tracks from: the cancelled ones, and the
+    // one taken back. What the pump knows of their processors (Known).
+    std::array<char, kJoinMembers> from{};
+    std::vector<twLiveJoin::Known> known;
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        const JoinMember &x = jm_[i];
+        if( !x.live() || !( x.cancelled || (int)i == combine ) ) continue;
+        // A member whose parts a tail took or a plan dropped is not carried.
+        bool parted = false;
+        for( char o : x.rootOwner ) if( o != 0 ) parted = true;
+        for( char o : x.rechaseOwner ) if( o != 0 ) parted = true;
+        if( parted && (int)i != combine ) continue;
+        if( parted ) { putBack(); return false; }   // the slot is full again: the pump chases
+        from[i] = 1;
+        std::vector<twLiveJoin::Known> k;
+        x.join->knownProcs( k );
+        known.insert( known.end(), k.begin(), k.end() );
+    }
+    auto knownOf = [&]( const audio::twPluginSlotProcessor *p ) -> const twLiveJoin::Known * {
+        for( const twLiveJoin::Known &k : known ) if( k.proc == p ) return &k;
+        return nullptr;
+    };
+    auto carriedTrack = [&]( std::size_t ti ) {
+        const int src = joinOf_[ti];
+        return src >= 0 && from[(std::size_t)src] && rs_.joinMask[ti] != 0;
+    };
+    std::vector<char> m( n, 0 );
     // Candidates, children first (they come first in the topological vector).
     for( std::size_t ti = 0; ti < n; ++ti ) {
         joinTmp_[ti] = 0;
-        if( (int)ti == plan.outputTrack || !mayRender( (int)ti, nullptr ) ) continue;
+        if( (int)ti == plan.outputTrack ) continue;
         const twLiveTrackPlan &t = plan.tracks[ti];
         if( t.input ) continue;
+        const bool carried = carriedTrack( ti );
+        if( !carried && !mayRender( (int)ti, nullptr ) ) continue;
         bool any = false, before = false, gen = false;
         for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts ) {
             if( !sp ) continue;
             any = true;
-            if( renderedBefore( sp.get() ) ) before = true;
+            if( carried ) {
+                // Asked of nothing but the member's lists: a processor it
+                // did not have keeps the track with it.
+                const twLiveJoin::Known *k = knownOf( sp.get() );
+                if( !k ) before = true;
+                else if( k->gen ) gen = true;
+                continue;
+            }
+            // A processor not the pump's (a member's re-chased generator on
+            // this track) or rendered before: not an arrival - and asked of
+            // nothing (its lock may be a worker's).
+            if( !mayRender( (int)ti, sp.get() ) || renderedBefore( sp.get() ) ) { before = true; break; }
             if( sp->isGenerator() && sp->liveOwned() ) gen = true;
         }
         if( !any || before ) continue;
@@ -2188,7 +2370,9 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
         joinTmp_[ti] = heavy ? 1 : 0;
     }
     // Roots; a root with no generator under it is not the join's, nor
-    // anything below it (parents come later, so walk down from the top).
+    // anything below it (parents come later, so walk down from the top);
+    // nor one whose parent is not the pump's (QBX-501: a member renders it,
+    // or a tail - nothing could sum this root's block into it).
     std::vector<int> roots;
     for( std::size_t r = n; r-- > 0; ) {
         if( !m[r] ) continue;
@@ -2196,6 +2380,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
         const bool parentJoined = par > (int)r && par < (int)n && m[(std::size_t)par];
         if( parentJoined ) continue;
         if( !joinTmp_[r] ) { m[r] = 0; continue; }
+        if( par >= 0 && par < (int)n && !mayRender( par, nullptr ) ) { m[r] = 0; continue; }
         roots.push_back( (int)r );
     }
     // Clear the subtrees of the roots refused above: a masked track whose
@@ -2209,20 +2394,47 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     if( roots.empty() ) std::fill( m.begin(), m.end(), 0 );
     // QBX-482 (playback inv. 33): THE RE-CHASES. A STAYING generator - one
     // this pump rendered under the plan before, on a track it renders, not
-    // the tail's nor the join's - whose mapping changed (keptMapping(): its
+    // the tail's nor a member's - whose mapping changed (keptMapping(): its
     // lag or feed moved) must be chased again at its new material position
     // (QBX-443); that chase goes to the worker too. Only a live-owned
     // generator: what chaseLive() would chase (an effect is forgotten and
-    // starts over on the pump, which costs nothing worth moving).
+    // starts over on the pump, which costs nothing worth moving). QBX-501:
+    // one a carried member re-chases goes with its tracks (its new lag).
     std::vector<twLiveJoin::Rechase> rech;
     std::vector<std::uint32_t>       oldLag;
+    std::vector<int>                 rechFrom, rechFromE;   // carried: the member and its entry
     if( plan.sampleRate > 0 )
         for( std::size_t ti = 0; ti < n; ++ti ) {
             if( !mayRender( (int)ti, nullptr ) || m[ti] ) continue;
             const twLiveTrackPlan &t = plan.tracks[ti];
             for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
                 const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
-                if( !sp || !sp->isGenerator() || !sp->liveOwned() ) continue;
+                if( !sp ) continue;
+                const int rm = rechaseMemberOf_( sp.get() );
+                if( rm >= 0 ) {
+                    if( !from[(std::size_t)rm] ) continue;   // a running member holds it
+                    const JoinMember &src = jm_[(std::size_t)rm];
+                    const std::vector<twLiveJoin::Rechase> &rc = src.join->rechases();
+                    for( std::size_t e = 0; e < rc.size(); ++e ) {
+                        if( rc[e].proc != sp ) continue;
+                        if( e < src.rechaseOwner.size() && src.rechaseOwner[e] != 0 ) break;
+                        twLiveJoin::Rechase r;
+                        r.proc     = sp;
+                        r.lag      = insertLag( t, k );
+                        r.channels = std::max<idx_t>( t.channels, 1 );
+                        r.track    = (int)ti;
+                        r.slot     = (int)k;
+                        r.procCh   = rc[e].procCh;
+                        rech.push_back( r );
+                        oldLag.push_back( 0 );
+                        rechFrom.push_back( rm );
+                        rechFromE.push_back( (int)e );
+                        break;
+                    }
+                    continue;
+                }
+                if( !mayRender( (int)ti, sp.get() ) ) continue;
+                if( !sp->isGenerator() || !sp->liveOwned() ) continue;
                 if( !renderedBefore( sp.get() ) || keptMapping( plan, t, k ) ) continue;
                 twLiveJoin::Rechase r;
                 r.proc     = sp;
@@ -2232,12 +2444,33 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
                 r.slot     = (int)k;
                 rech.push_back( r );
                 std::uint32_t was = 0;
-                for( const RenderedMapping &rm : renderedMap_ )
-                    if( rm.key == sp.get() ) { was = rm.lag; break; }
+                for( const RenderedMapping &rm2 : renderedMap_ )
+                    if( rm2.key == sp.get() ) { was = rm2.lag; break; }
                 oldLag.push_back( was );
+                rechFrom.push_back( -1 );
+                rechFromE.push_back( -1 );
             }
         }
-    if( roots.empty() && rech.empty() ) return false;
+    // The member taken back must go whole into this one; if any of it does
+    // not qualify here, it goes back into the slot and this arrival is
+    // chased on the pump (counted as a combine refused: never seen).
+    if( combine >= 0 ) {
+        const JoinMember &cm = jm_[(std::size_t)combine];
+        bool whole = true;
+        for( std::size_t ti = 0; ti < n; ++ti )
+            if( joinOf_[ti] == combine && rs_.joinMask[ti] && !m[ti] ) whole = false;
+        std::size_t carriedE = 0;
+        for( int f : rechFrom ) if( f == combine ) ++carriedE;
+        if( carriedE != cm.join->rechases().size() ) whole = false;
+        if( !whole ) {
+            putBack();
+            return false;
+        }
+    }
+    if( roots.empty() && rech.empty() ) {
+        putBack();
+        return false;
+    }
     // The chain pre-roll they need (inv. 24's formula, on the worker): own
     // latency + alignment delay, plus the parent's need when it is the
     // join's too; capped at 4 s and at `want`.
@@ -2256,48 +2489,74 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
         K = std::min<std::int64_t>( K, (std::int64_t)plan.sampleRate *
                                            audio::twPluginSlotProcessor::kMaxPreRollSeconds );
     K = std::max<std::int64_t>( 0, std::min<std::int64_t>( K, (std::int64_t)want ) );
-    // Their first render on the worker is their reposition.
+    // Their first render on the worker is their reposition: the pump
+    // forgets its own arrivals here; a carried track's processors are
+    // forgotten by the worker, at the member's first step.
+    std::vector<audio::twPluginSlotProcessor *> forget;
     for( std::size_t ti = 0; ti < n; ++ti ) {
         if( !m[ti] ) continue;
-        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
-            if( sp ) sp->forgetContinuity();
+        const bool carried = carriedTrack( ti );
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts ) {
+            if( !sp ) continue;
+            if( carried ) forget.push_back( sp.get() );
+            else          sp->forgetContinuity();
+        }
     }
     // QBX-482: THE FADE-OUT. What each re-chased generator was sounding is
-    // its run's continuation at the OLD lag; its first rechaseFadeN_ frames
+    // its run's continuation at the OLD lag; its first rechaseFadeN frames
     // are rendered here (a continuation, no chase: plugins inv. 76), and the
     // block at `want` fades them out if the worker is not done by then. Then
     // its continuity is forgotten: its first render on the worker is its
     // reposition at the new lag, even where the slot's own rule would take
-    // the move for a catch-up (inv. 17 as amended by QBX-449).
+    // the move for a catch-up (inv. 17 as amended by QBX-449). QBX-501: a
+    // carried one keeps the fade-out its member rendered when that one was
+    // not played yet (the member taken back), else none (a cancelled one's
+    // generator is silent since its cancel), and the worker forgets it.
+    JoinMember M;
     const std::uint32_t F = plan.fadeFrames;
-    rechaseWidest_ = 1;
+    M.rechaseWidest = 1;
     for( const twLiveJoin::Rechase &r : rech ) {
-        rechaseWidest_ = std::max<std::size_t>( rechaseWidest_, (std::size_t)r.channels );
-        rechaseWidest_ = std::max<std::size_t>( rechaseWidest_,
-                                                (std::size_t)std::max<idx_t>( r.proc->channelCount(), 1 ) );
+        M.rechaseWidest = std::max<std::size_t>( M.rechaseWidest, (std::size_t)r.channels );
+        const idx_t pc = r.procCh > 0 ? r.procCh : r.proc->channelCount();
+        M.rechaseWidest = std::max<std::size_t>( M.rechaseWidest, (std::size_t)std::max<idx_t>( pc, 1 ) );
     }
     const std::size_t B = (std::size_t)std::max<length_t>( plan.blockFrames, 1 );
-    rechaseFadeN_ = (length_t)std::min<std::size_t>( (std::size_t)F, B );
-    rechaseScratch_.assign( rech.size() * rechaseWidest_ * B, 0.0f );
-    rechaseFadeOut_.assign( rech.size() * rechaseWidest_ * (std::size_t)rechaseFadeN_, 0.0f );
-    rechaseFadeOk_.assign( rech.size(), 0 );
-    rechaseRamp_.assign( rech.size(), 0 );
-    rechaseFadedOut_ = false;
-    rechaseHeard_    = false;
-    rs_.subst.assign( rech.size(), twLiveRenderState::InsertSubst{} );
+    M.rechaseFadeN = (length_t)std::min<std::size_t>( (std::size_t)F, B );
+    M.rechaseScratch.assign( rech.size() * M.rechaseWidest * B, 0.0f );
+    M.rechaseFadeOut.assign( rech.size() * M.rechaseWidest * (std::size_t)M.rechaseFadeN, 0.0f );
+    M.rechaseFadeOk.assign( rech.size(), 0 );
+    M.rechaseRamp.assign( rech.size(), 0 );
+    const std::size_t substBase = rs_.subst.size();
+    std::vector<twLiveRenderState::InsertSubst> subst( rech.size(), twLiveRenderState::InsertSubst{} );
     {
-        std::vector<sample_t *> ptrs( rechaseWidest_, nullptr );
+        std::vector<sample_t *> ptrs( M.rechaseWidest, nullptr );
         for( std::size_t e = 0; e < rech.size(); ++e ) {
-            const twLiveJoin::Rechase &r = rech[e];
-            if( rechaseFadeN_ > 0 ) {
-                float *base = rechaseFadeOut_.data() + e * rechaseWidest_ * (std::size_t)rechaseFadeN_;
-                for( std::size_t c = 0; c < rechaseWidest_; ++c )
-                    ptrs[c] = base + c * (std::size_t)rechaseFadeN_;
-                rechaseFadeOk_[e] = r.proc->renderLiveFadeOut( ptrs.data(), rechaseFadeN_, want,
-                                                               plan.sampleRate, oldLag[e] ) ? 1 : 0;
+            twLiveJoin::Rechase &r = rech[e];
+            float *base = M.rechaseFadeOut.data() + e * M.rechaseWidest * (std::size_t)M.rechaseFadeN;
+            if( rechFrom[e] < 0 ) {
+                if( M.rechaseFadeN > 0 ) {
+                    for( std::size_t c = 0; c < M.rechaseWidest; ++c )
+                        ptrs[c] = base + c * (std::size_t)M.rechaseFadeN;
+                    M.rechaseFadeOk[e] = r.proc->renderLiveFadeOut( ptrs.data(), M.rechaseFadeN, want,
+                                                                    plan.sampleRate, oldLag[e] ) ? 1 : 0;
+                }
+                r.proc->forgetContinuity();
+            } else {
+                const JoinMember &src = jm_[(std::size_t)rechFrom[e]];
+                const std::size_t se = (std::size_t)rechFromE[e];
+                if( rechFrom[e] == combine && !src.rechaseFadedOut && se < src.rechaseFadeOk.size() &&
+                    src.rechaseFadeOk[se] && src.rechaseFadeN == M.rechaseFadeN && M.rechaseFadeN > 0 ) {
+                    const float *sb = src.rechaseFadeOut.data() +
+                                      se * src.rechaseWidest * (std::size_t)src.rechaseFadeN;
+                    for( std::size_t c = 0; c < std::min( src.rechaseWidest, M.rechaseWidest ); ++c )
+                        std::copy( sb + c * (std::size_t)M.rechaseFadeN,
+                                   sb + ( c + 1 ) * (std::size_t)M.rechaseFadeN,
+                                   base + c * (std::size_t)M.rechaseFadeN );
+                    M.rechaseFadeOk[e] = 1;
+                }
+                forget.push_back( r.proc.get() );
             }
-            r.proc->forgetContinuity();
-            twLiveRenderState::InsertSubst &sub = rs_.subst[e];
+            twLiveRenderState::InsertSubst &sub = subst[e];
             sub.track    = r.track;
             sub.slot     = r.slot;
             sub.blk      = nullptr;
@@ -2307,81 +2566,234 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
             sub.rampN    = F;
         }
     }
+    // What is carried leaves its member: its tracks (and their processors)
+    // and re-chases are taken (its release skips them; its subst entry
+    // stops), and the member taken back goes.
+    std::uint64_t takenTracks = 0;
+    for( std::size_t ti = 0; ti < n; ++ti ) {
+        if( !m[ti] || !carriedTrack( ti ) ) continue;
+        JoinMember &src = jm_[(std::size_t)joinOf_[ti]];
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+            if( sp ) src.taken.push_back( sp.get() );
+        if( !src.cancelled ) continue;
+        ++takenTracks;
+    }
+    for( std::size_t e = 0; e < rech.size(); ++e ) {
+        if( rechFrom[e] < 0 ) continue;
+        JoinMember &src = jm_[(std::size_t)rechFrom[e]];
+        const std::size_t se = (std::size_t)rechFromE[e];
+        if( src.rechTaken.size() < src.join->rechases().size() )
+            src.rechTaken.resize( src.join->rechases().size(), 0 );
+        src.rechTaken[se] = 1;
+        if( src.substBase + se < rs_.subst.size() ) {
+            rs_.subst[src.substBase + se].track = -1;
+            rs_.subst[src.substBase + se].slot  = -1;
+        }
+        if( src.cancelled ) ++takenTracks;
+    }
     rechases_.fetch_add( (std::uint64_t)rech.size(), std::memory_order_relaxed );
     std::reverse( roots.begin(), roots.end() );
-    foldJoinStats_();
-    join_ = std::make_shared<twLiveJoin>( plan, m, roots, want - (offset_t)K, want, rs_,
-                                          &preRolls_, &preRollTracks_, &preRollFrames_,
-                                          &preRollReruns_, rech );
-    retirePlan( std::move( joinPlan_ ) );   // QBX-493
-    joinPlan_      = held_;
-    joinDone_      = false;
-    joinCancelled_ = false;
-    joinHadNewKids_ = false;   // QBX-492
-    // QBX-488: every part the pump's to start with.
-    rechaseOwner_.assign( rech.size(), 0 );
-    rechaseTailTrack_.assign( rech.size(), -1 );
-    rechaseTailSlot_.assign( rech.size(), -1 );
-    rootOwner_.assign( roots.size(), 0 );
-    rootTailTrack_.assign( roots.size(), -1 );
-    tailJoinOf_.reset();
-    joinFade_      = false;
-    joinFirst_     = -1;
-    joinMapHeld_.assign( n, -1 );
-    for( std::size_t ti = 0; ti < n; ++ti ) if( m[ti] ) joinMapHeld_[ti] = (int)ti;
-    joinRootsHeld_ = roots;
+    M.join = std::make_shared<twLiveJoin>( plan, m, roots, want - (offset_t)K, want, rs_,
+                                           &preRolls_, &preRollTracks_, &preRollFrames_,
+                                           &preRollReruns_, rech, /*pending=*/true,
+                                           known.empty() ? nullptr : &known, std::move( forget ) );
+    M.plan      = held_;
+    M.done      = false;
+    M.cancelled = false;
+    M.rechaseOwner.assign( rech.size(), 0 );   // QBX-488: every part the pump's to start with
+    M.rechaseTailTrack.assign( rech.size(), -1 );
+    M.rechaseTailSlot.assign( rech.size(), -1 );
+    M.rootOwner.assign( roots.size(), 0 );
+    M.rootTailTrack.assign( roots.size(), -1 );
+    M.rootsHeld = roots;
     idx_t widest = 1;
     for( int r : roots ) widest = std::max( widest, plan.tracks[(std::size_t)r].channels );
     joinScratchStride_ = (std::size_t)std::max<length_t>( plan.blockFrames, 1 );
-    joinScratch_.assign( roots.size() * (std::size_t)widest * joinScratchStride_, 0.0f );
-    joinRootFade_.assign( roots.size(), 0 );
+    M.scratch.assign( roots.size() * (std::size_t)widest * joinScratchStride_, 0.0f );
+    M.rootFade.assign( roots.size(), 0 );
+    M.substBase = substBase;
     rs_.joinStride = joinScratchStride_;
-    // QBX-499 (plan 61 M1): Pump -> Job, mirrored before the post (the post
-    // is the release the worker acquires) and after the pump's own last
-    // calls on the job's processors above (the forget, the fade-out).
-    ownersPostJoin_( m, join_->rechases() );
-    joinWorker_.post( join_, held_ );
+    rs_.subst.insert( rs_.subst.end(), subst.begin(), subst.end() );
+    if( combine >= 0 ) {
+        // Its masks are this member's from here (below); the rest of it goes.
+        JoinMember &cm = jm_[(std::size_t)combine];
+        retirePlan( std::move( cm.plan ) );
+        cm = JoinMember{};
+        back.reset();
+        joinCombines_.fetch_add( 1, std::memory_order_relaxed );
+        joinHandIns_.fetch_sub( 1, std::memory_order_relaxed );   // it is this member's hand-in now
+    }
+    jm_[(std::size_t)mi] = std::move( M );
+    JoinMember &J = jm_[(std::size_t)mi];
+    for( std::size_t ti = 0; ti < n; ++ti )
+        if( m[ti] ) {
+            rs_.joinMask[ti] = 1;
+            joinOf_[ti]      = mi;
+            joinMapHeld_[ti] = (int)ti;
+        }
+    if( takenTracks ) joinTakeOvers_.fetch_add( takenTracks, std::memory_order_relaxed );
+    // QBX-499 (plan 61 M1): Pump -> Job (or Job(old) -> Job(new) for what
+    // is carried), mirrored before the hand-in (the post is the release the
+    // worker acquires) and after the pump's own last calls on the member's
+    // processors above (the forget, the fade-out).
+    ownersPostJoin_( (std::size_t)mi, m, J.join->rechases() );
+    if( runningJob ) {
+        // HANDED IN: the slot is empty here (taken back above, or claimed).
+        if( jjob_->handIn( J.join, held_ ) ) joinHandIns_.fetch_add( 1, std::memory_order_relaxed );
+        joinWorker_.post( jjob_, held_ );   // re-posted: the worker may have let it go
+    } else {
+        if( jjob_ ) {
+            joinClaimsDone_.fetch_add( jjob_->claims(), std::memory_order_relaxed );
+            std::uint64_t mx = joinClaimLagDone_.load( std::memory_order_relaxed );
+            joinClaimLagDone_.store( std::max( mx, jjob_->maxClaimLagSteps() ), std::memory_order_relaxed );
+        }
+        jjob_ = std::make_shared<twLiveJoinJob>();
+        (void)jjob_->handIn( J.join, held_ );
+        joinWorker_.post( jjob_, held_ );
+        joinJobs_.fetch_add( 1, std::memory_order_relaxed );
+    }
     if( !roots.empty() ) joins_.fetch_add( 1, std::memory_order_relaxed );
     TW_LOGI( "playback", "[live] join: %zu arriving track(s) and %zu re-chased staying "
-             "generator(s) handed to the join worker at %lld (chain pre-roll %lld); the pump "
+             "generator(s) handed to the join worker at %lld (chain pre-roll %lld)%s%s; the pump "
              "renders none of them until it hands them back",
-             roots.size(), rech.size(), (long long)want, (long long)K );
+             roots.size(), rech.size(), (long long)want, (long long)K,
+             runningJob ? ", a member of the running job" : "",
+             takenTracks ? ", taking over a cancelled member's tracks" : "" );
     return true;
 }
 
 // QBX-460: A JOIN IN FLIGHT ACROSS A PLAN ADOPTION. Sizes the per-track join
-// state for the adopted plan; a join handed back (or cancelled and returned)
-// is released here, on adoption. A live one keeps rendering ITS plan on the
-// worker, and the new plan's tracks are mapped onto it by their first insert
-// (the same processor): every job track must be there, with the same inserts
-// and lags, no input, not the tail's, its live children the join's too, and
-// the roots' parents the pump's - a republish of the same arrival (a fader
-// move, another member's arm). Anything else cancels it; its tracks stay
-// masked until the worker lets go (joinBlockAt()).
+// state for the adopted plan; a member handed back (or cancelled and
+// returned) is released here, on adoption. A live one keeps rendering ITS
+// plan on the worker, and the new plan's tracks are mapped onto it by their
+// first insert (the same processor): every member track must be there, with
+// the same inserts and lags, no input, not the tail's, its live children the
+// member's too, and the roots' parents the pump's - a republish of the same
+// arrival (a fader move, another member's arm). Anything else cancels THAT
+// member (QBX-501: the others go on). A cancelled member's tracks STAY
+// MASKED, the job's, until its worker lets go (maskCancelled_()): every
+// track of the new plan that holds one of its processors - so the pump never
+// asks a lock of a processor the worker may be inside (the state plan 61 M2
+// left open: inv. 40's NOT COVERED, decided here).
 void LiveGraphPump::adoptJoin()
 {
     const std::size_t n = held_ ? held_->tracks.size() : 0u;
     rs_.joinMask.assign( n, 0 );
     rs_.joinBlk.assign( n, nullptr );
     rs_.joinStride = joinScratchStride_;
+    joinOf_.assign( n, -1 );
     joinMapHeld_.assign( n, -1 );
     joinPostFade_.assign( n, held_ ? held_->fadeFrames : 0u );
     joinTmp_.assign( n, 0 );
-    if( join_ && joinDone_ ) {
-        foldJoinStats_();
-        join_.reset();
-        retirePlan( std::move( joinPlan_ ) );   // QBX-493
-        joinRootsHeld_.clear();
-        tailJoinOf_.reset();   // QBX-488
-        rs_.subst.clear();   // QBX-482: a fade-in still owed is dropped, as joinPostFade_'s
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        JoinMember &m = jm_[i];
+        if( !m.join || !m.done ) continue;
+        foldJoinStats_( i );
+        retirePlan( std::move( m.plan ) );   // QBX-493
+        m = JoinMember{};
+    }
+    // QBX-482: the live members' re-chase entries, each member's run of
+    // rs_.subst carried (a fade-in still owed by a member handed back is
+    // dropped, as joinPostFade_'s).
+    {
+        std::vector<twLiveRenderState::InsertSubst> ns;
+        for( JoinMember &m : jm_ ) {
+            if( !m.live() ) continue;
+            const std::size_t len = m.join->rechases().size();
+            const std::size_t base = ns.size();
+            for( std::size_t e = 0; e < len; ++e )
+                ns.push_back( m.substBase + e < rs_.subst.size() ? rs_.subst[m.substBase + e]
+                                                                 : twLiveRenderState::InsertSubst{} );
+            m.substBase = base;
+        }
+        rs_.subst.swap( ns );
+    }
+    if( !held_ || !joinLive_() ) return;
+    // QBX-488: the tail this plan carries may take part of ONE member (the
+    // tail holds one job: twLiveTail::attachJoin()). Parts claimed for a tail
+    // that has not been handed them yet are decided afresh.
+    const twLiveTail *tailNow = held_->tail.get();
+    bool attached = false;
+    int  claimer  = -1;
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        const JoinMember &m = jm_[i];
+        if( !m.live() || !m.tailJoinOf ) continue;
+        attached = true;
+        if( m.tailJoinOf.get() == tailNow ) claimer = (int)i;
+    }
+    if( !attached )
+        for( JoinMember &m : jm_ ) {
+            if( !m.live() ) continue;
+            for( char &o : m.rechaseOwner ) if( o == 1 ) o = 0;
+            for( char &o : m.rootOwner )    if( o == 1 ) o = 0;
+        }
+    const bool tailFree = tailNow && !attached && tailNow->state() == twLiveTail::State::Pending;
+    // The running members first, then the cancelled ones (theirs is what is
+    // left).
+    for( int pass = 0; pass < 2; ++pass )
+        for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+            const JoinMember &m = jm_[i];
+            if( !m.live() || m.cancelled != ( pass == 1 ) ) continue;
+            adoptMember_( i, claimer, tailFree );
+        }
+}
+
+void LiveGraphPump::maskCancelled_( std::size_t i )
+{
+    JoinMember &M = jm_[i];
+    const twLivePlan &plan = *held_;
+    const std::size_t n = plan.tracks.size();
+    const std::vector<const audio::twPluginSlotProcessor *> &procs = M.join->processors();
+    for( std::size_t ti = 0; ti < n; ++ti ) {
+        if( (int)ti == plan.outputTrack || plan.isTailMember( (int)ti ) ) continue;
+        if( rs_.joinMask[ti] && joinOf_[ti] != (int)i ) continue;
+        bool holds = false;
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+            if( sp && !memberTaken_( i, sp.get() ) &&
+                std::find( procs.begin(), procs.end(), sp.get() ) != procs.end() )
+                holds = true;
+        if( !holds ) continue;
+        rs_.joinMask[ti] = 1;
+        joinOf_[ti]      = (int)i;
+        joinMapHeld_[ti] = -1;
+    }
+    // Its re-chased generators: substituted (silent) where the pump renders
+    // their tracks, while it holds them.
+    const std::vector<twLiveJoin::Rechase> &rc = M.join->rechases();
+    for( std::size_t e = 0; e < rc.size(); ++e ) {
+        if( M.substBase + e >= rs_.subst.size() ) break;
+        twLiveRenderState::InsertSubst &sub = rs_.subst[M.substBase + e];
+        sub.track = -1;
+        sub.slot  = -1;
+        if( ( e < M.rechTaken.size() && M.rechTaken[e] ) ||
+            ( e < M.rechaseOwner.size() && M.rechaseOwner[e] != 0 ) )
+            continue;
+        for( std::size_t ti = 0; ti < n && sub.track < 0; ++ti ) {
+            if( plan.isTailMember( (int)ti ) ) continue;   // departing: the tail's, not the pump's
+            const twLiveTrackPlan &t = plan.tracks[ti];
+            for( std::size_t k = 0; k < t.inserts.size(); ++k )
+                if( t.inserts[k].get() == rc[e].proc.get() ) {
+                    sub.track  = (int)ti;
+                    sub.slot   = (int)k;
+                    sub.render = false;
+                    sub.blk    = nullptr;
+                    break;
+                }
+        }
+    }
+}
+
+void LiveGraphPump::adoptMember_( std::size_t i, int &tailClaimer, bool tailFree )
+{
+    JoinMember &M = jm_[i];
+    if( M.cancelled ) {
+        maskCancelled_( i );
         return;
     }
-    if( !join_ || !held_ || !joinPlan_ ) {
-        rs_.subst.clear();
-        return;
-    }
-    const twLivePlan &jp = *joinPlan_;
-    const std::vector<char> &jmask = join_->mask();
+    const std::size_t n = held_->tracks.size();
+    const twLivePlan &jp = *M.plan;
+    twLiveJoin &J = *M.join;
+    const std::vector<char> &jmask = J.mask();
     auto firstInsert = []( const twLiveTrackPlan &t ) -> const audio::twPluginSlotProcessor * {
         for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
             if( sp ) return sp.get();
@@ -2389,30 +2801,24 @@ void LiveGraphPump::adoptJoin()
     };
     bool ok = held_->transport.playing;
     // QBX-492: the arriving generators' moved lags, applied once the whole
-    // plan maps onto the job; and whether it adds a live child under one of
-    // the job's tracks.
+    // plan maps onto the member; and whether it adds a live child under one
+    // of the member's tracks.
     arrMoves_.clear();
     bool newKids = false;
     // QBX-488 (playback inv. 36): A PLAN MAY TAKE PART OF THE JOB AWAY
     // WITHOUT ENDING IT. The tail this plan carries may PLAY a part whose
     // track departs (the author's `disarm-mid-rechase-hands-join-buffer-to-
     // tail`): it takes it at its hand-off, while it is still Pending, or has
-    // it already (a republish of the same tail plan). The job's plan must
+    // it already (a republish of the same tail plan). The member's plan must
     // not itself hold a tail (the tail would hold that plan: a cycle).
+    // QBX-501: one member's parts only - the first to claim it this adoption
+    // (tailClaimer), or the one it holds; another member's departing part is
+    // DROPPED, as under a tail already handed off (inv. 36 (c)).
     const twLiveTail *tailNow = held_->tail.get();
-    // Parts claimed for a tail that has not been handed them yet (its
-    // hand-off is at the next wake's decideTail()) are decided afresh.
-    if( !tailJoinOf_ ) {
-        for( char &o : rechaseOwner_ ) if( o == 1 ) o = 0;
-        for( char &o : rootOwner_ )    if( o == 1 ) o = 0;
-    }
-    // A tail that may take a part now: Pending, not given one yet, and not
-    // holding the job's plan. One that has: the same tail as before.
-    const bool tailTakesMore = tailNow && !jp.tail && !tailJoinOf_ &&
-                               tailNow->state() == twLiveTail::State::Pending;
-    const bool tailHas       = tailJoinOf_ && tailJoinOf_.get() == tailNow;
-    // The job's tracks on the new plan, by their first insert (the same
-    // processor); a processor of the job on another track ends it.
+    const bool tailTakesMore = tailFree && !jp.tail && ( tailClaimer < 0 || tailClaimer == (int)i );
+    const bool tailHas       = M.tailJoinOf && M.tailJoinOf.get() == tailNow;
+    // The member's tracks on the new plan, by their first insert (the same
+    // processor); a processor of the member on another track ends it.
     std::vector<int> heldOf( jp.tracks.size(), -1 );
     for( std::size_t ti = 0; ti < n; ++ti ) {
         const twLiveTrackPlan &t = held_->tracks[ti];
@@ -2423,24 +2829,24 @@ void LiveGraphPump::adoptJoin()
             if( jmask[j] && firstInsert( jp.tracks[j] ) == p ) { match = (int)j; break; }
         if( match < 0 ) {
             for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
-                for( const audio::twPluginSlotProcessor *q : join_->processors() )
-                    if( sp && sp.get() == q ) ok = false;
+                for( const audio::twPluginSlotProcessor *q : J.processors() )
+                    if( sp && sp.get() == q && !memberTaken_( i, q ) ) ok = false;
             continue;
         }
         heldOf[(std::size_t)match] = (int)ti;
     }
-    // Each ROOT of the job with everything under it, as a whole:
+    // Each ROOT of the member with everything under it, as a whole:
     //   - all on the pump's tracks: the pump's, as before;
     //   - all DEPARTING with a tail that may take them: the tail's (an
     //     arrival that departs while it is still arriving: the tail plays
-    //     the job's block for it and renders it from the job's frontier on);
+    //     the member's block for it and renders it from the frontier on);
     //   - none of it left in the plan: DROPPED - an arrival that left without
     //     a tail (a child of a member that stays: its owner is the freeze
-    //     path again); the job renders it no more and goes on with the rest;
-    //   - anything else ends the job.
+    //     path again); the worker renders it no more and goes on with the rest;
+    //   - anything else ends the member.
     // A part the tail took stays the tail's while that tail is the plan's;
     // a plan without it (the pump cancels that tail, which drops its parts
-    // from the job) leaves it dropped.
+    // from the member) leaves it dropped.
     auto rootOf = [&]( int j ) {
         while( j >= 0 && (std::size_t)j < jp.tracks.size() ) {
             const int par = jp.tracks[(std::size_t)j].parent;
@@ -2449,21 +2855,22 @@ void LiveGraphPump::adoptJoin()
         }
         return j;
     };
-    const std::vector<int> &jroots = join_->roots();
-    if( rootOwner_.size() != jroots.size() ) {
-        rootOwner_.assign( jroots.size(), 0 );
-        rootTailTrack_.assign( jroots.size(), -1 );
+    const std::vector<int> &jroots = J.roots();
+    if( M.rootOwner.size() != jroots.size() ) {
+        M.rootOwner.assign( jroots.size(), 0 );
+        M.rootTailTrack.assign( jroots.size(), -1 );
     }
-    joinRootsHeld_.assign( jroots.size(), -1 );
+    M.rootsHeld.assign( jroots.size(), -1 );
+    bool claimed = false;
     auto dropRoot = [&]( std::size_t r ) {
-        rootOwner_[r] = 2;
+        M.rootOwner[r] = 2;
         for( std::size_t j = 0; j < jmask.size(); ++j )
-            if( jmask[j] && rootOf( (int)j ) == jroots[r] ) join_->dropTrack( j );
+            if( jmask[j] && rootOf( (int)j ) == jroots[r] ) J.dropTrack( j );
         joinDrops_.fetch_add( 1, std::memory_order_relaxed );
     };
     for( std::size_t r = 0; r < jroots.size() && ok; ++r ) {
-        if( rootOwner_[r] == 2 ) continue;
-        if( rootOwner_[r] == 1 ) {
+        if( M.rootOwner[r] == 2 ) continue;
+        if( M.rootOwner[r] == 1 ) {
             if( !tailHas ) dropRoot( r );
             continue;
         }
@@ -2483,12 +2890,14 @@ void LiveGraphPump::adoptJoin()
         }
         const bool toTail = present == size && masked == size && tailTakesMore;
         // QBX-490: a whole subtree departing under a tail that cannot take it
-        // (already handed off: a tail takes no members once it runs) is no
-        // one's to render any more: DROPPED, as one that left the plan.
+        // (already handed off: a tail takes no members once it runs; QBX-501:
+        // or holding another member's part) is no one's to render any more:
+        // DROPPED, as one that left the plan.
         if( present == size && masked == size && !toTail ) {
             dropRoot( r );
             TW_LOGI( "playback", "[live] join: an arriving track departs under a tail already "
-                     "handed off; dropped from the job, which goes on" );
+                     "handed off (or holding another member's part); dropped from the job, "
+                     "which goes on" );
             continue;
         }
         if( present != size || ( masked != 0 && !toTail ) ) { ok = false; break; }
@@ -2500,25 +2909,26 @@ void LiveGraphPump::adoptJoin()
             if( t.inserts.size() != o.inserts.size() || t.input || t.channels != o.channels ||
                 hi == held_->outputTrack )
                 ok = false;
+            if( rs_.joinMask[(std::size_t)hi] && joinOf_[(std::size_t)hi] != (int)i ) ok = false;
             // QBX-492 (playback inv. 29 as amended): a MOVED LAG no longer
-            // ends the job. An arriving generator's is retargeted on the
+            // ends the member. An arriving generator's is retargeted on the
             // worker (held, its difference played from its history: no
             // second chase); an effect's lag is where its automation reads,
-            // and the worker keeps the job plan's until the hand-back, where
-            // the slot's own continuity rule takes the new one.
+            // and the worker keeps the member plan's until the hand-back,
+            // where the slot's own continuity rule takes the new one.
             for( std::size_t k = 0; ok && k < t.inserts.size(); ++k ) {
                 if( t.inserts[k] != o.inserts[k] ) { ok = false; break; }
                 const std::uint32_t lag = insertLag( t, k );
-                const int a = join_->arrivalIndex( t.inserts[k].get() );
-                if( a >= 0 && lag != join_->arrivalLag( (std::size_t)a ) )
+                const int a = J.arrivalIndex( t.inserts[k].get() );
+                if( a >= 0 && lag != J.arrivalLag( (std::size_t)a ) )
                     arrMoves_.push_back( { a, lag } );
             }
-            // QBX-492: a live child the job does not hold (a member armed
+            // QBX-492: a live child the member does not hold (a member armed
             // below an arriving folder while it arrives) is the PUMP's: it
-            // renders it (an arrival while a join runs is chased on the pump,
-            // as before) and nothing sums it until the hand-back, where its
-            // parent - the pump's from there - fades it in. Not one of the
-            // job's tracks or processors (those end it, above).
+            // renders it (plan 61 §3.5: a new child under an arriving track
+            // stays on the pump) and nothing sums it until the hand-back,
+            // where its parent - the pump's from there - fades it in. Not one
+            // of the member's tracks or processors (those end it, above).
             for( int c : t.liveChildren ) {
                 bool in = false, job = false;
                 for( std::size_t q = 0; q < jmask.size(); ++q ) {
@@ -2531,44 +2941,45 @@ void LiveGraphPump::adoptJoin()
             }
             if( !toTail ) {
                 rs_.joinMask[(std::size_t)hi] = 1;
+                joinOf_[(std::size_t)hi]      = (int)i;
                 joinMapHeld_[(std::size_t)hi] = (int)j;
             }
         }
         if( !ok ) break;
         const int hr = heldOf[(std::size_t)jroots[r]];
         if( toTail ) {
-            rootOwner_[r]     = 1;
-            rootTailTrack_[r] = hr;
+            M.rootOwner[r]     = 1;
+            M.rootTailTrack[r] = hr;
+            claimed            = true;
         } else {
-            joinRootsHeld_[r] = hr;
+            M.rootsHeld[r] = hr;
             const int par = held_->tracks[(std::size_t)hr].parent;
             if( par >= 0 && par < (int)n && rs_.joinMask[(std::size_t)par] ) ok = false;
         }
     }
     // QBX-482: each re-chased generator on the new plan - the same
     // processor, on a track of the same width that the pump renders (not the
-    // tail's, not the join's), at the same lag. QBX-488: at a SMALLER lag the
-    // job is RETARGETED (the worker renders the generator's material forward
-    // by the difference: no second chase); on a DEPARTING track of the same
-    // width, with a tail that may take it, the tail plays it; gone from the
-    // plan, it is dropped from the job. QBX-490: at a LARGER lag it is
-    // retargeted too (the worker holds the generator's run and plays the
-    // difference again from its history: no second chase), and a job already
-    // Complete but not handed back is REOPENED for it; departing under a tail
-    // already handed off (which takes no members), it is dropped. Anything
-    // else cancels the job. On a track the pump renders it is always
-    // substituted while the job holds it, so the pump never renders it
-    // beside the job.
+    // tail's, not a member's), at the same lag. QBX-488: at a SMALLER lag the
+    // member is RETARGETED (the worker renders the generator's material
+    // forward by the difference: no second chase); on a DEPARTING track of
+    // the same width, with a tail that may take it, the tail plays it; gone
+    // from the plan, it is dropped from the member. QBX-490: at a LARGER lag
+    // it is retargeted too (the worker holds the generator's run and plays
+    // the difference again from its history: no second chase), and a member
+    // already Complete but not handed back is REOPENED for it; departing
+    // under a tail already handed off (which takes no members), it is
+    // dropped. Anything else cancels the member. On a track the pump renders
+    // it is always substituted while the member holds it, so the pump never
+    // renders it beside the worker.
     bool reopen = false;
-    const std::vector<twLiveJoin::Rechase> &rc = join_->rechases();
-    if( rs_.subst.size() != rc.size() ) rs_.subst.assign( rc.size(), twLiveRenderState::InsertSubst{} );
-    if( rechaseOwner_.size() != rc.size() ) {
-        rechaseOwner_.assign( rc.size(), 0 );
-        rechaseTailTrack_.assign( rc.size(), -1 );
-        rechaseTailSlot_.assign( rc.size(), -1 );
+    const std::vector<twLiveJoin::Rechase> &rc = J.rechases();
+    if( M.rechaseOwner.size() != rc.size() ) {
+        M.rechaseOwner.assign( rc.size(), 0 );
+        M.rechaseTailTrack.assign( rc.size(), -1 );
+        M.rechaseTailSlot.assign( rc.size(), -1 );
     }
-    for( std::size_t e = 0; e < rc.size(); ++e ) {
-        twLiveRenderState::InsertSubst &sub = rs_.subst[e];
+    for( std::size_t e = 0; e < rc.size() && M.substBase + e < rs_.subst.size(); ++e ) {
+        twLiveRenderState::InsertSubst &sub = rs_.subst[M.substBase + e];
         sub.track = -1;
         sub.slot  = -1;
         int ft = -1, fk = -1;
@@ -2583,16 +2994,16 @@ void LiveGraphPump::adoptJoin()
             sub.slot  = fk;
         }
         if( !ok ) continue;
-        if( rechaseOwner_[e] == 1 && !tailHas ) rechaseOwner_[e] = 2;   // its tail went
-        if( rechaseOwner_[e] != 0 ) {
+        if( M.rechaseOwner[e] == 1 && !tailHas ) M.rechaseOwner[e] = 2;   // its tail went
+        if( M.rechaseOwner[e] != 0 ) {
             // The tail's (it renders it with its own plan) or dropped -
             // unless it came back to a track the pump renders.
             if( ft >= 0 && !departs ) ok = false;
             continue;
         }
         if( ft < 0 || ( departs && !tailTakesMore ) ) {
-            rechaseOwner_[e] = 2;
-            join_->dropRechase( e );
+            M.rechaseOwner[e] = 2;
+            J.dropRechase( e );
             joinDrops_.fetch_add( 1, std::memory_order_relaxed );
             if( ft >= 0 )
                 TW_LOGI( "playback", "[live] re-chase: a held generator departs under a tail already "
@@ -2600,22 +3011,23 @@ void LiveGraphPump::adoptJoin()
             continue;
         }
         const twLiveTrackPlan &t = held_->tracks[(std::size_t)ft];
-        const std::uint32_t lagNow = join_->rechaseLag( e );
+        const std::uint32_t lagNow = J.rechaseLag( e );
         const std::uint32_t lag    = insertLag( t, (std::size_t)fk );
         if( rs_.joinMask[(std::size_t)ft] || std::max<idx_t>( t.channels, 1 ) != rc[e].channels ) {
             ok = false;
             continue;
         }
         if( departs ) {
-            rechaseOwner_[e]     = 1;
-            rechaseTailTrack_[e] = ft;
-            rechaseTailSlot_[e]  = fk;
+            M.rechaseOwner[e]     = 1;
+            M.rechaseTailTrack[e] = ft;
+            M.rechaseTailSlot[e]  = fk;
+            claimed               = true;
         }
         if( lag != lagNow ) {
-            join_->retargetRechase( e, lag );
+            J.retargetRechase( e, lag );
             joinRetargets_.fetch_add( 1, std::memory_order_relaxed );
             if( lag > lagNow ) joinGrows_.fetch_add( 1, std::memory_order_relaxed );
-            if( join_->state() == twLiveJoin::State::Complete ) reopen = true;
+            if( J.state() == twLiveJoin::State::Complete ) reopen = true;
             TW_LOGI( "playback", "[live] re-chase: the adopted plan %s a held generator's lag "
                      "%u -> %u; the join worker %s (no second chase)",
                      lag < lagNow ? "shrinks" : "grows", (unsigned)lagNow, (unsigned)lag,
@@ -2623,24 +3035,25 @@ void LiveGraphPump::adoptJoin()
                                   : "holds its run and plays the difference again from its history" );
         }
     }
+    if( ok && claimed ) tailClaimer = (int)i;
     // QBX-492: the arriving generators' moved lags (inv. 29 as amended).
-    if( ok && !joinCancelled_ )
+    if( ok )
         for( const ArrMove &mv : arrMoves_ ) {
-            const std::uint32_t lagNow = join_->arrivalLag( (std::size_t)mv.a );
-            join_->retargetArrival( (std::size_t)mv.a, mv.lag );
+            const std::uint32_t lagNow = J.arrivalLag( (std::size_t)mv.a );
+            J.retargetArrival( (std::size_t)mv.a, mv.lag );
             joinArrivalMoves_.fetch_add( 1, std::memory_order_relaxed );
             if( mv.lag > lagNow ) joinGrows_.fetch_add( 1, std::memory_order_relaxed );
-            if( join_->state() == twLiveJoin::State::Complete ) reopen = true;
+            if( J.state() == twLiveJoin::State::Complete ) reopen = true;
             TW_LOGI( "playback", "[live] join: the adopted plan %s an arriving generator's lag %u -> %u; "
                      "the join worker holds it and %s (no second chase)",
                      mv.lag < lagNow ? "shrinks" : "grows", (unsigned)lagNow, (unsigned)mv.lag,
                      mv.lag < lagNow ? "renders its material forward"
                                      : "plays the difference again from its history" );
         }
-    // QBX-492: a frozen input of a job track that the new plan no longer
+    // QBX-492: a frozen input of a member track that the new plan no longer
     // has (its member armed: live from here, the pump's) stops on the
     // worker too - its frozen copy ends as at any arm.
-    if( ok && !joinCancelled_ )
+    if( ok )
         for( std::size_t j = 0; j < jmask.size() && j < jp.tracks.size(); ++j ) {
             if( !jmask[j] || heldOf[j] < 0 ) continue;
             const twLiveTrackPlan &o = jp.tracks[j];
@@ -2648,108 +3061,126 @@ void LiveGraphPump::adoptJoin()
             for( std::size_t k = 0; k < o.frozenInputs.size(); ++k ) {
                 bool kept = false;
                 for( const auto &fi : t.frozenInputs ) if( fi == o.frozenInputs[k] ) { kept = true; break; }
-                if( !kept ) join_->muteFrozen( j, k );
+                if( !kept ) J.muteFrozen( j, k );
             }
         }
-    if( ok && newKids && !joinCancelled_ && !joinHadNewKids_ ) {
-        joinHadNewKids_ = true;
+    if( ok && newKids && !M.hadNewKids ) {
+        M.hadNewKids = true;
         joinNewChildren_.fetch_add( 1, std::memory_order_relaxed );
         TW_LOGI( "playback", "[live] join: the adopted plan adds a live child under an arriving track; "
                  "the pump renders it and it is summed from the hand-back on" );
     }
-    // QBX-490: a Complete job (the pump plays its buffer, not handed back
+    // QBX-490: a Complete member (the pump plays its buffer, not handed back
     // yet) whose generator moved RUNS AGAIN from its frontier: the worker
-    // takes the new lag there. One that gave up cannot: cancelled, as before.
-    if( ok && reopen && !joinCancelled_ ) {
-        if( join_->reopen() ) {
-            joinWorker_.post( join_, joinPlan_ );
+    // takes the new lag there - the JOB re-posted (QBX-501), so a worker
+    // that let it go takes it again. One that gave up cannot: cancelled.
+    if( ok && reopen ) {
+        if( J.reopen() && jjob_ ) {
+            joinWorker_.post( jjob_, M.plan );
             joinReopens_.fetch_add( 1, std::memory_order_relaxed );
             TW_LOGI( "playback", "[live] join: reopened at its frontier %lld for a moved lag",
-                     (long long)join_->written() );
+                     (long long)J.written() );
         } else {
             ok = false;
         }
     }
-    if( !ok && !joinCancelled_ ) {
-        join_->cancel();
-        joinCancelled_ = true;
-        joinCancels_.fetch_add( 1, std::memory_order_relaxed );
-        TW_LOGI( "playback", "[live] join: cancelled - the adopted plan no longer holds the "
-                 "arriving tracks (or the re-chased generators) as the worker renders them" );
+    if( !ok ) {
+        // Its tracks this adoption mapped so far are undone; what holds its
+        // processors stays masked until the worker lets go.
+        for( std::size_t ti = 0; ti < n; ++ti )
+            if( joinOf_[ti] == (int)i ) {
+                rs_.joinMask[ti] = 0;
+                joinOf_[ti]      = -1;
+                joinMapHeld_[ti] = -1;
+            }
+        cancelMember_( i, "the adopted plan no longer holds the arriving tracks (or the re-chased "
+                          "generators) as the worker renders them" );
+        maskCancelled_( i );
     }
 }
 
-// QBX-490: the finished job's worker-side counters, summed before it goes.
-void LiveGraphPump::foldJoinStats_()
+// QBX-490: the finished member's worker-side counters, summed before it goes.
+void LiveGraphPump::foldJoinStats_( std::size_t i )
 {
-    if( !join_ ) return;
-    joinRegrowsDone_.fetch_add( join_->regrows(), std::memory_order_relaxed );
-    joinHeldDone_.fetch_add( join_->heldFrames(), std::memory_order_relaxed );
-    joinMissingDone_.fetch_add( join_->missingFrames(), std::memory_order_relaxed );
+    const JoinMember &m = jm_[i];
+    if( !m.join ) return;
+    joinRegrowsDone_.fetch_add( m.join->regrows(), std::memory_order_relaxed );
+    joinHeldDone_.fetch_add( m.join->heldFrames(), std::memory_order_relaxed );
+    joinMissingDone_.fetch_add( m.join->missingFrames(), std::memory_order_relaxed );
+    joinStartForgetsDone_.fetch_add( m.join->startForgets(), std::memory_order_relaxed );
 }
 
 std::uint64_t LiveGraphPump::joinRegrowsForTest() const
 {
-    return joinRegrowsDone_.load( std::memory_order_relaxed ) + ( join_ ? join_->regrows() : 0u );
+    std::uint64_t v = joinRegrowsDone_.load( std::memory_order_relaxed );
+    for( const JoinMember &m : jm_ ) if( m.join ) v += m.join->regrows();
+    return v;
 }
 
 std::uint64_t LiveGraphPump::joinHeldFramesForTest() const
 {
-    return joinHeldDone_.load( std::memory_order_relaxed ) + ( join_ ? join_->heldFrames() : 0u );
+    std::uint64_t v = joinHeldDone_.load( std::memory_order_relaxed );
+    for( const JoinMember &m : jm_ ) if( m.join ) v += m.join->heldFrames();
+    return v;
 }
 
 std::uint64_t LiveGraphPump::joinMissingFramesForTest() const
 {
-    return joinMissingDone_.load( std::memory_order_relaxed ) + ( join_ ? join_->missingFrames() : 0u );
+    std::uint64_t v = joinMissingDone_.load( std::memory_order_relaxed );
+    for( const JoinMember &m : jm_ ) if( m.join ) v += m.join->missingFrames();
+    return v;
 }
 
-// QBX-488: does the pump still have a part of the job (a root or a re-chase
-// it plays itself)? Not once the hand-back tail took the rest or a plan
-// dropped it: then the pump waits for none of it. QBX-500 (plan 61 M2): does the pump play a part of the job itself - a track
-// of the held plan the job owns (an arrival it hands back to the pump), or a
-// re-chased generator's override on a track the pump renders? A part on a
-// departing track is the tail's to play (QBX-488): the pump waits for none
-// of it. Asked of the owner table; the job's own bookkeeping (rootOwner_,
-// rechaseOwner_) is not read.
-bool LiveGraphPump::jobPartOnPump_() const
+// QBX-488: does the pump still have a part of member `i` (a root or a
+// re-chase it plays itself)? Not once the hand-back tail took the rest or a
+// plan dropped it: then the pump waits for none of it. QBX-500 (plan 61 M2):
+// does the pump play a part of the member itself - a track of the held plan
+// the member owns (an arrival it hands back to the pump), or a re-chased
+// generator's override on a track the pump renders? A part on a departing
+// track is the tail's to play (QBX-488): the pump waits for none of it.
+// Asked of the owner table (QBX-501: the member's own job id); the member's
+// own bookkeeping (rootOwner, rechaseOwner) is not read.
+bool LiveGraphPump::jobPartOnPump_( std::size_t i ) const
 {
-    if( !join_ || !held_ ) return false;
+    if( !jm_[i].live() || !held_ ) return false;
+    const twLiveOwnerEntry mine{ twLiveOwner::Join, jm_[i].job };
     const twLivePlan &plan = *held_;
     for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
         if( plan.isTailMember( (int)ti ) ) continue;   // membership: the tail plays it
-        if( mayRender( (int)ti, nullptr, twLiveOwner::Join ) ) return true;
+        if( ti < owners_.size() && owners_.track( ti ) == mine ) return true;
         if( owners_.overrides() == 0 ) continue;
-        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
-            if( sp && owners_.findOverride( sp.get() ) >= 0 &&
-                mayRender( (int)ti, sp.get(), twLiveOwner::Join ) )
-                return true;
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts ) {
+            if( !sp ) continue;
+            const int o = owners_.findOverride( sp.get() );
+            if( o >= 0 && owners_.overrideEntry( (std::size_t)o ) == mine ) return true;
+        }
     }
     return false;
 }
 
-// Membership: `p` is a processor of the live join job (an insert of one of
-// its tracks, or a re-chased generator). Not an ownership read.
+// Membership: `p` is a processor of a live member (an insert of one of its
+// tracks, or a re-chased generator). Not an ownership read.
 bool LiveGraphPump::isJobProcessor_( const audio::twPluginSlotProcessor *p ) const
 {
-    if( !join_ || joinDone_ || !p ) return false;
-    if( join_->holdsRechase( p ) ) return true;
-    for( const audio::twPluginSlotProcessor *q : join_->processors() )
-        if( q == p ) return true;
-    return false;
+    if( !p ) return false;
+    return rechaseMemberOf_( p ) >= 0 || procMemberOf_( p ) >= 0;
 }
 
-// QBX-460: give the join's tracks back to the pump. `forget`: a cancelled
-// join - their runs are the worker's unfinished ones, so they start over at
+// QBX-460: give member `i`'s tracks back to the pump. `forget`: a cancelled
+// member - their runs are the worker's unfinished ones, so they start over at
 // their next block on the pump (a reposition, as every processor's at the
 // seek that cancelled it). The transport the adoption skipped is applied now
-// (the worker holds no lock of theirs any more).
-void LiveGraphPump::releaseJoin( const twLivePlan &plan, bool forget )
+// (the worker holds no lock of theirs any more). QBX-501: what a newer
+// member took over from it is that member's, never released here.
+void LiveGraphPump::releaseJoin( std::size_t i, const twLivePlan &plan, bool forget )
 {
+    JoinMember &M = jm_[i];
+    if( !M.live() ) return;
     // QBX-499 (plan 61 M1): Job -> Pump, mirrored before the pump's first
-    // call on the job's processors below (the transport, the forget).
-    ownersReleaseJoin_();
+    // call on the member's processors below (the transport, the forget).
+    ownersReleaseJoin_( i );
     for( std::size_t ti = 0; ti < plan.tracks.size() && ti < rs_.joinMask.size(); ++ti ) {
-        if( !rs_.joinMask[ti] ) continue;
+        if( !rs_.joinMask[ti] || joinOf_[ti] != (int)i ) continue;
         const twLiveTrackPlan &t = plan.tracks[ti];
         audio::twLiveTransport tx = plan.transport;
         if( !t.sequenced ) {
@@ -2766,274 +3197,318 @@ void LiveGraphPump::releaseJoin( const twLivePlan &plan, bool forget )
     // adoption skipped, and on a cancel a fresh start (their run is the
     // worker's unfinished one) that FADES IN over the crossfade: the track
     // was faded out at `want` and has been silent since. On a hand-back the
-    // pump's render continues each run; joinBlockAt() set the fade it owes.
-    if( join_ ) {
-        const std::vector<twLiveJoin::Rechase> &rc = join_->rechases();
-        for( std::size_t e = 0; e < rc.size() && e < rs_.subst.size(); ++e ) {
-            twLiveRenderState::InsertSubst &sub = rs_.subst[e];
-            if( !rc[e].proc ) continue;
-            // QBX-488: the tail's (it renders it from the job's frontier) or
-            // dropped (the freeze path's): not the pump's to touch.
-            if( e < rechaseOwner_.size() && rechaseOwner_[e] != 0 ) {
-                sub.render = false;
-                sub.blk    = nullptr;
-                sub.track  = -1;
-                continue;
-            }
-            audio::twLiveTransport tx = plan.transport;
-            const bool seq = sub.track >= 0 && (std::size_t)sub.track < plan.tracks.size()
-                                 ? plan.tracks[(std::size_t)sub.track].sequenced
-                                 : true;
-            if( !seq ) {
-                tx.feedEnabled      = false;
-                tx.holdAutomationAt = 0;
-            }
-            rc[e].proc->setLiveTransport( tx );
-            if( forget ) {
-                rc[e].proc->forgetContinuity();
-                sub.rampDone = 0;
-                sub.rampN    = plan.fadeFrames;
-            }
-            sub.render = true;
+    // pump's render continues each run; memberBlockAt_() set the fade it owes.
+    const std::vector<twLiveJoin::Rechase> &rc = M.join->rechases();
+    for( std::size_t e = 0; e < rc.size() && M.substBase + e < rs_.subst.size(); ++e ) {
+        twLiveRenderState::InsertSubst &sub = rs_.subst[M.substBase + e];
+        if( !rc[e].proc ) continue;
+        // QBX-488: the tail's (it renders it from the member's frontier) or
+        // dropped (the freeze path's): not the pump's to touch. QBX-501: or
+        // a newer member's.
+        if( ( e < M.rechaseOwner.size() && M.rechaseOwner[e] != 0 ) ||
+            ( e < M.rechTaken.size() && M.rechTaken[e] ) || sub.track < 0 ) {
+            sub.render = false;
             sub.blk    = nullptr;
+            sub.track  = -1;
+            continue;
         }
+        audio::twLiveTransport tx = plan.transport;
+        const bool seq = sub.track >= 0 && (std::size_t)sub.track < plan.tracks.size()
+                             ? plan.tracks[(std::size_t)sub.track].sequenced
+                             : true;
+        if( !seq ) {
+            tx.feedEnabled      = false;
+            tx.holdAutomationAt = 0;
+        }
+        rc[e].proc->setLiveTransport( tx );
+        if( forget ) {
+            rc[e].proc->forgetContinuity();
+            sub.rampDone = 0;
+            sub.rampN    = plan.fadeFrames;
+        }
+        sub.render = true;
+        sub.blk    = nullptr;
     }
-    std::fill( rs_.joinMask.begin(), rs_.joinMask.end(), 0 );
-    std::fill( rs_.joinBlk.begin(), rs_.joinBlk.end(), nullptr );
-    joinDone_ = true;
+    for( std::size_t ti = 0; ti < rs_.joinMask.size(); ++ti ) {
+        if( joinOf_[ti] != (int)i ) continue;
+        rs_.joinMask[ti] = 0;
+        rs_.joinBlk[ti]  = nullptr;
+        joinOf_[ti]      = -1;
+    }
+    M.done = true;
+}
+
+// QBX-501: cancel member `i` (no release: see joinBlockAt()). One still
+// waiting in the job's slot is taken back first (never claimed, it is idle
+// at once; a cancel with the slot full frees it).
+void LiveGraphPump::cancelMember_( std::size_t i, const char *why )
+{
+    JoinMember &M = jm_[i];
+    if( !M.live() || M.cancelled ) return;
+    if( jjob_ && M.join->state() == twLiveJoin::State::Pending ) {
+        std::unique_ptr<twLiveJoinJob::HandIn> h = jjob_->reclaim();
+        if( h && h->member != M.join ) (void)jjob_->handIn( h->member, h->plan );   // not this one
+    }
+    M.join->cancel();
+    M.cancelled = true;
+    joinCancels_.fetch_add( 1, std::memory_order_relaxed );
+    TW_LOGI( "playback", "[live] join: cancelled (%s)", why );
 }
 
 // QBX-460: a reposition that leaves the timeline (a seek, a wrap, a transport
-// edge, a request, the pump's own fall-behind) ends a join in flight: what the
-// worker rendered (or is rendering) is the old timeline's. Its tracks are the
-// pump's again at once when the worker is between blocks - so this
-// reposition forgets and pre-rolls them with everything else - or else when
-// it lets go (joinBlockAt()), silent until then.
+// edge, a request, the pump's own fall-behind) ends every member in flight:
+// what the worker rendered (or is rendering) is the old timeline's. A
+// member's tracks are the pump's again at once when the worker is between
+// blocks - so this reposition forgets and pre-rolls them with everything
+// else - or else when it lets go (joinBlockAt()), silent until then.
 void LiveGraphPump::cancelJoin( const twLivePlan &plan, const char *why )
 {
-    if( !join_ || joinDone_ ) return;
-    if( !joinCancelled_ ) {
-        join_->cancel();
-        joinCancelled_ = true;
-        joinCancels_.fetch_add( 1, std::memory_order_relaxed );
-        TW_LOGI( "playback", "[live] join: cancelled (%s)", why );
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        if( !jm_[i].live() ) continue;
+        cancelMember_( i, why );
+        if( jm_[i].join->idle() ) releaseJoin( i, plan, /*forget=*/true );
     }
-    if( join_->idle() ) releaseJoin( plan, /*forget=*/true );
 }
 
 // QBX-460: THE JOIN'S PART OF THE BLOCK AT `pos`, before the tracks are
-// rendered. Running: the roots are silence (the arriving tracks wait) and the
-// worker is told where the pump is. Complete: the roots' block comes from the
-// worker's buffer - faded in when the first one heard is past `want` (a late
-// join; one at `want` is the pump's own render, sample for sample, and the
-// arm seam's rules apply to it as before) - and at the worker's frontier the
-// tracks are HANDED BACK: their delay lines carried from the plan the worker
-// rendered (when a republish moved the pump to another), the transport
-// applied, the mask cleared - and the pump's render at the frontier continues
-// each processor's run. A pump already past the frontier (the worker gave up,
-// or a catch-up skipped it) hands back LATE: counted, and each processor's
-// own continuity rule decides. Cancelled: silent until the worker lets go,
-// then the tracks are the pump's, starting over.
+// rendered - each member's on its own (QBX-501).
 void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block )
 {
-    if( !join_ || joinDone_ ) return;
+    if( jjob_ ) {
+        // The response bound's first term, for the monitor (QBX-501).
+        std::uint64_t mx = joinClaimLagDone_.load( std::memory_order_relaxed );
+        const std::uint64_t now = jjob_->maxClaimLagSteps();
+        if( now > mx ) joinClaimLagDone_.store( now, std::memory_order_relaxed );
+    }
+    if( !joinLive_() ) return;
     std::fill( rs_.joinBlk.begin(), rs_.joinBlk.end(), nullptr );
     for( twLiveRenderState::InsertSubst &sub : rs_.subst ) sub.blk = nullptr;   // QBX-482
-    const twLiveJoin::State st = join_->state();
-    if( joinCancelled_ || st == twLiveJoin::State::Cancelled ) {
-        if( join_->idle() ) releaseJoin( plan, /*forget=*/true );
+    for( std::size_t i = 0; i < kJoinMembers; ++i )
+        if( jm_[i].live() ) memberBlockAt_( i, plan, pos, block );
+}
+
+// One member's part. Pending or Running: the roots are silence (the
+// arriving tracks wait) and the worker is told where the pump is. Complete:
+// the roots' block comes from THIS member's buffer - faded in when the first
+// one heard is past `want` (a late join; one at `want` is the pump's own
+// render, sample for sample, and the arm seam's rules apply to it as before)
+// - and at its frontier the member's tracks are HANDED BACK: their delay
+// lines carried from the plan the worker rendered (when a republish moved
+// the pump to another), the transport applied, the mask cleared - and the
+// pump's render at the frontier continues each processor's run. A pump
+// already past the frontier (the worker gave up, or a catch-up skipped it)
+// hands back LATE: counted, and each processor's own continuity rule
+// decides. Cancelled: silent until the worker lets go, then the tracks are
+// the pump's, starting over.
+void LiveGraphPump::memberBlockAt_( std::size_t i, const twLivePlan &plan, offset_t pos, length_t block )
+{
+    JoinMember &M = jm_[i];
+    twLiveJoin &J = *M.join;
+    const twLiveJoin::State st = J.state();
+    if( M.cancelled || st == twLiveJoin::State::Cancelled ) {
+        if( J.idle() ) releaseJoin( i, plan, /*forget=*/true );
         return;
     }
-    const std::vector<twLiveJoin::Rechase> &rc = join_->rechases();
+    const std::vector<twLiveJoin::Rechase> &rc = J.rechases();
     const std::size_t B = (std::size_t)std::max<length_t>( block, 1 );
-    // QBX-490: a job REOPENED for a moved lag runs again while the pump
+    twLiveRenderState::InsertSubst *subs = rs_.subst.data() + M.substBase;
+    const std::size_t nsub = M.substBase <= rs_.subst.size() ? rs_.subst.size() - M.substBase : 0;
+    // QBX-490: a member REOPENED for a moved lag runs again while the pump
     // plays its buffer: read below its frontier (final there), never handed
     // back until it completes again.
-    const bool reopened = st == twLiveJoin::State::Running && join_->reopened();
-    if( reopened ) join_->setPumpAt( pos );
-    if( st == twLiveJoin::State::Running && !reopened ) {
-        join_->setPumpAt( pos );
+    const bool running  = st == twLiveJoin::State::Running || st == twLiveJoin::State::Pending;
+    const bool reopened = st == twLiveJoin::State::Running && J.reopened();
+    if( reopened ) J.setPumpAt( pos );
+    if( running && !reopened ) {
+        J.setPumpAt( pos );
         // QBX-482 (playback inv. 33): THE FADE-OUT. The worker is not done at
         // `want`: each re-chased generator's old run (its continuation at the
-        // old lag, rendered when the job was posted) fades to nothing over
+        // old lag, rendered when the member was built) fades to nothing over
         // the crossfade, and the track is the rest of its material until the
         // worker's buffer comes in - never a cut.
-        if( !rc.empty() && pos == join_->want() && !rechaseFadedOut_ ) {
-            rechaseFadedOut_ = true;
+        if( !rc.empty() && pos == J.want() && !M.rechaseFadedOut ) {
+            M.rechaseFadedOut = true;
             bool any = false;
-            const length_t Fo = rechaseFadeN_;
-            for( std::size_t e = 0; e < rc.size() && e < rs_.subst.size(); ++e ) {
-                if( e >= rechaseFadeOk_.size() || !rechaseFadeOk_[e] || Fo <= 0 ) continue;
-                if( e < rechaseOwner_.size() && rechaseOwner_[e] != 0 ) continue;   // QBX-488
-                float *dst = rechaseScratch_.data() + e * rechaseWidest_ * B;
-                const float *src = rechaseFadeOut_.data() + e * rechaseWidest_ * (std::size_t)Fo;
-                std::fill( dst, dst + rechaseWidest_ * B, 0.0f );
+            const length_t Fo = M.rechaseFadeN;
+            for( std::size_t e = 0; e < rc.size() && e < nsub; ++e ) {
+                if( e >= M.rechaseFadeOk.size() || !M.rechaseFadeOk[e] || Fo <= 0 ) continue;
+                if( e < M.rechaseOwner.size() && M.rechaseOwner[e] != 0 ) continue;   // QBX-488
+                float *dst = M.rechaseScratch.data() + e * M.rechaseWidest * B;
+                const float *src = M.rechaseFadeOut.data() + e * M.rechaseWidest * (std::size_t)Fo;
+                std::fill( dst, dst + M.rechaseWidest * B, 0.0f );
                 for( idx_t c = 0; c < rc[e].channels; ++c )
-                    for( length_t i = 0; i < Fo && (std::size_t)i < B; ++i )
-                        dst[(std::size_t)c * B + (std::size_t)i] =
-                            src[(std::size_t)c * (std::size_t)Fo + (std::size_t)i] *
-                            ( 1.0f - (float)i / (float)Fo );
-                rs_.subst[e].blk    = dst;
-                rs_.subst[e].stride = B;
+                    for( length_t k = 0; k < Fo && (std::size_t)k < B; ++k )
+                        dst[(std::size_t)c * B + (std::size_t)k] =
+                            src[(std::size_t)c * (std::size_t)Fo + (std::size_t)k] *
+                            ( 1.0f - (float)k / (float)Fo );
+                subs[e].blk    = dst;
+                subs[e].stride = B;
                 any = true;
             }
             if( any ) rechaseFadeOuts_.fetch_add( 1, std::memory_order_relaxed );
         }
         return;
     }
-    const offset_t     W   = join_->written();
+    // QBX-501: THIS member's buffer is read only once THIS member is
+    // Complete (or reopened, below its frontier); a read otherwise is
+    // counted (a defect the gates hold at 0).
+    if( J.state() != twLiveJoin::State::Complete && !J.reopened() )
+        joinEarlyReads_.fetch_add( 1, std::memory_order_relaxed );
+    const offset_t     W   = J.written();
     const std::uint32_t F  = plan.fadeFrames;
     if( pos < W ) {
         bool any = false;
-        for( std::size_t r = 0; r < join_->roots().size() && r < joinRootsHeld_.size(); ++r ) {
-            const int hr = joinRootsHeld_[r];
+        for( std::size_t r = 0; r < J.roots().size() && r < M.rootsHeld.size(); ++r ) {
+            const int hr = M.rootsHeld[r];
             if( hr < 0 ) continue;
-            const idx_t ch = join_->rootChannels( r );
-            float *dst = joinScratch_.data() +
-                         r * ( joinScratch_.size() / std::max<std::size_t>( join_->roots().size(), 1 ) );
-            if( !join_->copyRoot( r, pos, block, dst, joinScratchStride_, /*running=*/reopened ) ) continue;
+            const idx_t ch = J.rootChannels( r );
+            float *dst = M.scratch.data() +
+                         r * ( M.scratch.size() / std::max<std::size_t>( J.roots().size(), 1 ) );
+            if( !J.copyRoot( r, pos, block, dst, joinScratchStride_, /*running=*/reopened ) ) continue;
             any = true;
-            if( joinFirst_ < 0 ) {
-                joinFirst_ = pos;
-                joinFade_  = pos > join_->want() && F > 0;
-                if( joinFade_ ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
-                joinSoundFrames_.fetch_add( (std::uint64_t)( pos - join_->want() ),
+            if( M.first < 0 ) {
+                M.first = pos;
+                M.fade  = pos > J.want() && F > 0;
+                if( M.fade ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+                joinSoundFrames_.fetch_add( (std::uint64_t)( pos - J.want() ),
                                             std::memory_order_relaxed );
                 TW_LOGI( "playback", "[live] join: the arriving tracks sound at %lld (%lld frames "
-                         "after %lld)%s", (long long)pos, (long long)( pos - join_->want() ),
-                         (long long)join_->want(), joinFade_ ? ", fading in" : "" );
+                         "after %lld)%s", (long long)pos, (long long)( pos - J.want() ),
+                         (long long)J.want(), M.fade ? ", fading in" : "" );
             }
-            if( joinFade_ && joinRootFade_[r] < F ) {
-                const std::uint32_t d0 = joinRootFade_[r];
+            if( M.fade && M.rootFade[r] < F ) {
+                const std::uint32_t d0 = M.rootFade[r];
                 for( idx_t c = 0; c < ch; ++c ) {
                     float *x = dst + (std::size_t)c * joinScratchStride_;
                     for( length_t k = 0; k < block && d0 + (std::uint32_t)k < F; ++k )
                         x[k] *= (float)( d0 + (std::uint32_t)k ) / (float)F;
                 }
-                joinRootFade_[r] = (std::uint32_t)std::min<std::uint64_t>(
+                M.rootFade[r] = (std::uint32_t)std::min<std::uint64_t>(
                     F, (std::uint64_t)d0 + (std::uint64_t)block );
             }
             rs_.joinBlk[(std::size_t)hr] = dst;
         }
         // QBX-482: the re-chased generators' block from the worker's buffer,
         // faded in when first heard past `want` (the same rule as a root's).
-        for( std::size_t e = 0; e < rc.size() && e < rs_.subst.size(); ++e ) {
-            if( e < rechaseOwner_.size() && rechaseOwner_[e] != 0 ) continue;   // QBX-488
-            float *dst = rechaseScratch_.data() + e * rechaseWidest_ * B;
-            if( !join_->copyRechase( e, pos, block, dst, B, /*running=*/reopened ) ) continue;
+        for( std::size_t e = 0; e < rc.size() && e < nsub; ++e ) {
+            if( e < M.rechaseOwner.size() && M.rechaseOwner[e] != 0 ) continue;   // QBX-488
+            float *dst = M.rechaseScratch.data() + e * M.rechaseWidest * B;
+            if( !J.copyRechase( e, pos, block, dst, B, /*running=*/reopened ) ) continue;
             any = true;
-            if( joinFirst_ < 0 ) {
-                joinFirst_ = pos;
-                joinFade_  = pos > join_->want() && F > 0;
+            if( M.first < 0 ) {
+                M.first = pos;
+                M.fade  = pos > J.want() && F > 0;
             }
-            if( !rechaseHeard_ ) {
-                rechaseHeard_ = true;
-                if( joinFade_ ) rechaseFadeIns_.fetch_add( 1, std::memory_order_relaxed );
-                rechaseGapFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - join_->want() ),
+            if( !M.rechaseHeard ) {
+                M.rechaseHeard = true;
+                if( M.fade ) rechaseFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+                rechaseGapFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - J.want() ),
                                              std::memory_order_relaxed );
                 TW_LOGI( "playback", "[live] re-chase: the staying generator(s) sound again at %lld "
                          "(%lld frames after %lld)%s", (long long)pos,
-                         (long long)( pos - join_->want() ), (long long)join_->want(),
-                         joinFade_ ? ", fading in" : "" );
+                         (long long)( pos - J.want() ), (long long)J.want(),
+                         M.fade ? ", fading in" : "" );
             }
-            if( joinFade_ && e < rechaseRamp_.size() && rechaseRamp_[e] < F ) {
-                const std::uint32_t d0 = rechaseRamp_[e];
+            if( M.fade && e < M.rechaseRamp.size() && M.rechaseRamp[e] < F ) {
+                const std::uint32_t d0 = M.rechaseRamp[e];
                 for( idx_t c = 0; c < rc[e].channels; ++c ) {
                     float *x = dst + (std::size_t)c * B;
                     for( length_t k = 0; k < block && d0 + (std::uint32_t)k < F; ++k )
                         x[k] *= (float)( d0 + (std::uint32_t)k ) / (float)F;
                 }
-                rechaseRamp_[e] = (std::uint32_t)std::min<std::uint64_t>(
+                M.rechaseRamp[e] = (std::uint32_t)std::min<std::uint64_t>(
                     F, (std::uint64_t)d0 + (std::uint64_t)block );
             }
-            rs_.subst[e].blk    = dst;
-            rs_.subst[e].stride = B;
+            subs[e].blk    = dst;
+            subs[e].stride = B;
         }
-        if( any || pos < join_->want() || reopened ) return;
+        if( any || pos < J.want() || reopened ) return;
         // Not in the window (cannot happen with the margin; a defensive
         // fall-through): hand back rather than stay silent.
     }
     if( reopened ) {
-        // Not written yet (the wait above ran out of slack): the job's parts
-        // are silent for this block - counted - and fade in again.
+        // Not written yet (the wait above ran out of slack): the member's
+        // parts are silent for this block - counted - and fade in again.
         joinReopenSilent_.fetch_add( 1, std::memory_order_relaxed );
         if( F > 0 ) {
-            joinFade_ = true;
-            std::fill( joinRootFade_.begin(), joinRootFade_.end(), 0u );
-            std::fill( rechaseRamp_.begin(), rechaseRamp_.end(), 0u );
+            M.fade = true;
+            std::fill( M.rootFade.begin(), M.rootFade.end(), 0u );
+            std::fill( M.rechaseRamp.begin(), M.rechaseRamp.end(), 0u );
         }
         return;
     }
     // THE HAND-BACK.
-    if( joinPlan_ && joinPlan_.get() != &plan ) {
-        // QBX-493: the job's lines are the worker's until it lets go; then
+    if( M.plan && M.plan.get() != &plan ) {
+        // QBX-493: the member's lines are the worker's until it lets go; then
         // their rings move to the pump's plan (no copy) - unless a tail
-        // holds the job too (it carries from the same lines), then copied.
-        const bool letGo = join_ && join_->idle() && !( tailLive_ && tailLive_->joinHeld() );
+        // holds this member too (it carries from the same lines), then copied.
+        const bool letGo = J.idle() && !( tailLive_ && tailLive_->joinHeld() &&
+                                          M.tailJoinOf.get() == tailLive_.get() );
         const twLivePlan::CarryMode mode = letGo ? twLivePlan::CarryMode::Swap
                                                  : twLivePlan::CarryMode::Copy;
-        for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
-            twLivePlan::DelayLine *to = plan.delayLine( i );
-            if( !to || !isJobMember( to->track ) ) continue;
+        for( std::size_t k = 0; k < plan.delayLineCount(); ++k ) {
+            twLivePlan::DelayLine *to = plan.delayLine( k );
+            if( !to || !isJobMember( to->track ) || joinOf_[(std::size_t)to->track] != (int)i ) continue;
             const int j = joinMapHeld_[(std::size_t)to->track];
-            twLivePlan::DelayLine *from = j >= 0 ? joinPlan_->findDelayLine( j, to->slot ) : nullptr;
+            twLivePlan::DelayLine *from = j >= 0 ? M.plan->findDelayLine( j, to->slot ) : nullptr;
             const unsigned r = twLivePlan::carryDelayLine( from, *to, plan.fadeFrames, mode );
-            // QBX-493: the job's track was live in the job's plan.
+            // QBX-493: the member's track was live in the member's plan.
             if( to->slot < 0 && j >= 0 ) countAlignCarry( r );
         }
     }
-    // QBX-492: a live child a plan added under one of the job's tracks (the
-    // pump rendered it, nothing summed it; its frozen copy stopped at its
-    // arm) is summed from here: faded in, as an arrival first heard late.
+    // QBX-492: a live child a plan added under one of the member's tracks
+    // (the pump rendered it, nothing summed it; its frozen copy stopped at
+    // its arm) is summed from here: faded in, as an arrival first heard late.
     if( F > 0 )
         for( std::size_t ti = 0; ti < plan.tracks.size() && ti < joinPostFade_.size(); ++ti ) {
             const int par = plan.tracks[ti].parent;
-            if( par >= 0 && isJobMember( par ) && !isJobMember( (int)ti ) && !plan.isTailMember( (int)ti ) )
+            if( par >= 0 && isJobMember( par ) && joinOf_[(std::size_t)par] == (int)i &&
+                !isJobMember( (int)ti ) && !plan.isTailMember( (int)ti ) )
                 joinPostFade_[ti] = 0;
         }
-    for( std::size_t r = 0; r < joinRootsHeld_.size(); ++r ) {
-        const int hr = joinRootsHeld_[r];
+    for( std::size_t r = 0; r < M.rootsHeld.size(); ++r ) {
+        const int hr = M.rootsHeld[r];
         if( hr < 0 || (std::size_t)hr >= joinPostFade_.size() ) continue;
-        if( joinFirst_ < 0 ) joinPostFade_[(std::size_t)hr] = ( pos > join_->want() && F > 0 ) ? 0u : F;
-        else joinPostFade_[(std::size_t)hr] = joinFade_ ? joinRootFade_[r] : F;
+        if( M.first < 0 ) joinPostFade_[(std::size_t)hr] = ( pos > J.want() && F > 0 ) ? 0u : F;
+        else joinPostFade_[(std::size_t)hr] = M.fade ? M.rootFade[r] : F;
     }
-    if( joinFirst_ < 0 ) {
-        joinFirst_ = pos;
-        joinFade_  = pos > join_->want() && F > 0;
-        if( !join_->roots().empty() ) {   // QBX-482: the arriving tracks' counters
-            if( joinFade_ ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
-            joinSoundFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - join_->want() ),
+    if( M.first < 0 ) {
+        M.first = pos;
+        M.fade  = pos > J.want() && F > 0;
+        if( !J.roots().empty() ) {   // QBX-482: the arriving tracks' counters
+            if( M.fade ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+            joinSoundFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - J.want() ),
                                         std::memory_order_relaxed );
         }
     }
     // QBX-482: the fade-in each re-chased generator still owes, finished on
     // the pump's own render of it (its contribution only).
     bool pumpRechase = false;
-    for( std::size_t e = 0; e < rc.size() && e < rs_.subst.size(); ++e ) {
-        if( e < rechaseOwner_.size() && rechaseOwner_[e] != 0 ) continue;   // QBX-488
+    for( std::size_t e = 0; e < rc.size() && e < nsub; ++e ) {
+        if( e < M.rechaseOwner.size() && M.rechaseOwner[e] != 0 ) continue;   // QBX-488
         pumpRechase = true;
-        twLiveRenderState::InsertSubst &sub = rs_.subst[e];
+        twLiveRenderState::InsertSubst &sub = subs[e];
         sub.rampN = F;
-        if( !rechaseHeard_ ) sub.rampDone = ( pos > join_->want() && F > 0 ) ? 0u : F;
-        else sub.rampDone = joinFade_ && e < rechaseRamp_.size() ? rechaseRamp_[e] : F;
+        if( !M.rechaseHeard ) sub.rampDone = ( pos > J.want() && F > 0 ) ? 0u : F;
+        else sub.rampDone = M.fade && e < M.rechaseRamp.size() ? M.rechaseRamp[e] : F;
     }
-    if( pumpRechase && !rechaseHeard_ ) {
-        rechaseHeard_ = true;
-        if( pos > join_->want() && F > 0 ) rechaseFadeIns_.fetch_add( 1, std::memory_order_relaxed );
-        rechaseGapFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - join_->want() ),
+    if( pumpRechase && !M.rechaseHeard ) {
+        M.rechaseHeard = true;
+        if( pos > J.want() && F > 0 ) rechaseFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+        rechaseGapFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - J.want() ),
                                      std::memory_order_relaxed );
     }
-    const bool late = pos > W || join_->gaveUp();
+    const bool late = pos > W || J.gaveUp();
     if( late ) {
         joinLate_.fetch_add( 1, std::memory_order_relaxed );
         TW_LOGW( "playback", "[live] join: handed back LATE at %lld (the worker's frontier %lld%s); "
                  "the processors' own continuity rule decides", (long long)pos, (long long)W,
-                 join_->gaveUp() ? ", it gave up" : "" );
+                 J.gaveUp() ? ", it gave up" : "" );
     } else {
         TW_LOGI( "playback", "[live] join: handed back at %lld; the pump renders the arriving "
                  "tracks from here", (long long)pos );
     }
-    releaseJoin( plan, /*forget=*/false );
+    releaseJoin( i, plan, /*forget=*/false );
     joinHandBacks_.fetch_add( 1, std::memory_order_relaxed );
 }
 
@@ -3065,13 +3540,6 @@ namespace {
 std::atomic<std::uint64_t> g_ownerShadowTotal{ 0 };
 std::atomic<std::uint64_t> g_ownerIdDupTotal{ 0 };
 
-bool holdsProc( const std::vector<const audio::twPluginSlotProcessor *> &v,
-                const audio::twPluginSlotProcessor *p )
-{
-    if( !p ) return false;
-    for( const audio::twPluginSlotProcessor *q : v ) if( q == p ) return true;
-    return false;
-}
 }  // namespace
 
 std::uint64_t LiveGraphPump::ownerShadowDisagreementsTotal()
@@ -3169,14 +3637,12 @@ void LiveGraphPump::ownersAdopt_( bool tailChanged )
     } else {
         observeTail_();
     }
-    const bool joinLive = join_ && !joinDone_;
     for( std::size_t ti = 0; ti < n; ++ti ) {
         if( ownCarried_[ti] < 0 )
             ownerEdges_[(std::size_t)twLiveEdge::Arm].fetch_add( 1, std::memory_order_relaxed );
         const twLiveOwnerEntry e = owners_.track( ti );
         if( plan.isTailMember( (int)ti ) ) {
-            if( joinLive && holdsProc( join_->processors(), firstInsertOf( plan.tracks[ti] ) ) &&
-                e.owner == twLiveOwner::Join )
+            if( procMemberOf_( firstInsertOf( plan.tracks[ti] ) ) >= 0 && e.owner == twLiveOwner::Join )
                 continue;
             twLiveOwnerEntry to;
             to.owner = tailSeen_ == (int)twLiveTail::State::Released ? twLiveOwner::Freeze
@@ -3191,7 +3657,7 @@ void LiveGraphPump::ownersAdopt_( bool tailChanged )
         twLiveOwnerEntry to;
         if( isJobMember( (int)ti ) ) {
             to.owner = twLiveOwner::Join;
-            to.job   = joinJob_;
+            to.job   = jm_[(std::size_t)joinOf_[ti]].job;
             transfer_( ti, to, twLiveEdge::JoinPost );
             continue;
         }
@@ -3244,11 +3710,13 @@ void LiveGraphPump::observeTail_()
     tailSeen_ = st;
 }
 
-void LiveGraphPump::ownersPostJoin_( const std::vector<char> &m,
+void LiveGraphPump::ownersPostJoin_( std::size_t i, const std::vector<char> &m,
                                      const std::vector<twLiveJoin::Rechase> &rech )
 {
-    joinJob_ = ++jobSeq_ ? jobSeq_ : ++jobSeq_;
-    const twLiveOwnerEntry to{ twLiveOwner::Join, joinJob_ };
+    // QBX-501: each member its own id; what it carries from another member
+    // moves Job(old) -> Job(new) (the JoinPost edge, the override replaced).
+    jm_[i].job = ++jobSeq_ ? jobSeq_ : ++jobSeq_;
+    const twLiveOwnerEntry to{ twLiveOwner::Join, jm_[i].job };
     for( std::size_t ti = 0; ti < m.size() && ti < owners_.size(); ++ti )
         if( m[ti] ) transfer_( ti, to, twLiveEdge::JoinPost );
     // The overrides: one per re-chased generator (allocated here, with the job).
@@ -3257,17 +3725,19 @@ void LiveGraphPump::ownersPostJoin_( const std::vector<char> &m,
         if( !r.proc ) continue;
         const int at = owners_.findOverride( r.proc.get() );
         if( at >= 0 && owners_.overrideEntry( (std::size_t)at ) == to ) continue;
+        if( at >= 0 ) owners_.removeOverride( (std::size_t)at );
         if( owners_.addOverride( r.proc.get(), to ) )
             ownerEdges_[(std::size_t)twLiveEdge::JoinPost].fetch_add( 1, std::memory_order_relaxed );
     }
 }
 
-void LiveGraphPump::ownersReleaseJoin_()
+void LiveGraphPump::ownersReleaseJoin_( std::size_t i )
 {
-    if( !join_ || joinDone_ || !held_ ) return;
+    if( !jm_[i].live() || !held_ ) return;
+    const std::uint16_t job = jm_[i].job;
     for( std::size_t ti = 0; ti < owners_.size() && ti < held_->tracks.size(); ++ti ) {
         const twLiveOwnerEntry e = owners_.track( ti );
-        if( e.owner != twLiveOwner::Join ) continue;
+        if( e.owner != twLiveOwner::Join || e.job != job ) continue;
         if( held_->isTailMember( (int)ti ) ) {
             // The join's part of a departing track: its tail's from here.
             twLiveOwnerEntry to;
@@ -3279,9 +3749,10 @@ void LiveGraphPump::ownersReleaseJoin_()
             transfer_( ti, twLiveOwnerEntry{ twLiveOwner::Pump, 0 }, twLiveEdge::JoinRelease );
         }
     }
-    for( std::size_t i = owners_.overrides(); i-- > 0; ) {
-        if( owners_.overrideEntry( i ).owner != twLiveOwner::Join ) continue;
-        owners_.removeOverride( i );
+    for( std::size_t o = owners_.overrides(); o-- > 0; ) {
+        const twLiveOwnerEntry e = owners_.overrideEntry( o );
+        if( e.owner != twLiveOwner::Join || e.job != job ) continue;
+        owners_.removeOverride( o );
         ownerEdges_[(std::size_t)twLiveEdge::JoinRelease].fetch_add( 1, std::memory_order_relaxed );
     }
 }
@@ -3315,18 +3786,19 @@ twLiveOwnerEntry LiveGraphPump::maskView_( std::size_t ti ) const
 {
     const twLivePlan &plan = *held_;
     if( plan.isTailMember( (int)ti ) ) {
-        if( join_ && !joinDone_ && holdsProc( join_->processors(), firstInsertOf( plan.tracks[ti] ) ) )
-            return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
+        const int hm = procMemberOf_( firstInsertOf( plan.tracks[ti] ) );
+        if( hm >= 0 ) return twLiveOwnerEntry{ twLiveOwner::Join, jm_[(std::size_t)hm].job };
         if( tailSeen_ == (int)twLiveTail::State::Released ) return twLiveOwnerEntry{ twLiveOwner::Freeze, 0 };
         return twLiveOwnerEntry{ twLiveOwner::Tail, tailJob_ };
     }
-    if( isJobMember( (int)ti ) ) return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
+    if( isJobMember( (int)ti ) ) return twLiveOwnerEntry{ twLiveOwner::Join, jm_[(std::size_t)joinOf_[ti]].job };
     return twLiveOwnerEntry{ twLiveOwner::Pump, 0 };
 }
 
 twLiveOwnerEntry LiveGraphPump::maskViewInsert_( std::size_t ti, const audio::twPluginSlotProcessor *p ) const
 {
-    if( isJobRechase_( p ) ) return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
+    const int rm = rechaseMemberOf_( p );
+    if( rm >= 0 ) return twLiveOwnerEntry{ twLiveOwner::Join, jm_[(std::size_t)rm].job };
     return maskView_( ti );
 }
 
@@ -3362,7 +3834,7 @@ void LiveGraphPump::shadowCheck_()
         bad = 1;
         what = "table size";
     } else {
-        const bool joinLive = join_ && !joinDone_;
+        const bool joinLive = joinLive_();
         for( std::size_t ti = 0; ti < n; ++ti ) {
             const twLiveOwnerEntry t = owners_.track( ti ), v = maskView_( ti );
             counts[(std::size_t)t.owner & 3u]++;
