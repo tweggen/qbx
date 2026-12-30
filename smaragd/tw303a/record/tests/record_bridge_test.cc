@@ -554,6 +554,105 @@ void testDeviceWake( const std::string &fixture, std::size_t frames )
     CHECK( st.livePrimes == 1, msg );
 }
 
+// ---------------------------------------------------------------------------
+// (h) QBX-530: A RESTART GIVES THE INPUT BACK. The pump tags each pull with
+// the ring entry it goes into; a restart that drops entries 5..8 unplayed
+// asks for them again (rewindLive(5, starved)). The next pulls must serve
+// exactly the frames that went into those entries, in order and without
+// waiting for the device, and then go on with the device's next block: the
+// stream neither repeats nor skips, so its depth - the monitoring latency and
+// the standing margin - is what it was. With `starved` frames the RT starved
+// through, the oldest that many are skipped (their time has passed). The
+// pure decision, liveRewindTarget(), is gated case by case first.
+// ---------------------------------------------------------------------------
+void testRestartReplay( const std::string &fixture )
+{
+    std::printf( "\n-- QBX-530: a restart gives the input back --\n" );
+    {
+        using audio::LiveReplayRecord;
+        const LiveReplayRecord recs[] = { { 1, 0, 1024 }, { 2, 1024, 1024 }, { 3, 2048, 512 },
+                                          { 4, 2560, 1024 } };
+        CHECK( audio::liveRestartReplayFrames( 4096, 0 ) == 4096 &&
+               audio::liveRestartReplayFrames( 4096, 1024 ) == 3072 &&
+               audio::liveRestartReplayFrames( 1000, 4096 ) == 0,
+               "replay: the frames given back are the unplayed less the starved" );
+        CHECK( audio::liveRewindTarget( recs, 4, 2, 0, 3584, 0 ) == 1024,
+               "replay: rewind to the start of the first dropped entry's frames" );
+        CHECK( audio::liveRewindTarget( recs, 4, 3, 0, 3584, 0 ) == 2048,
+               "replay: a short pull gives back only what it served" );
+        CHECK( audio::liveRewindTarget( recs, 4, 2, 1024, 3584, 0 ) == 2048,
+               "replay: the oldest starved frames are not given back" );
+        CHECK( audio::liveRewindTarget( recs, 4, 5, 0, 3584, 0 ) == 3584,
+               "replay: nothing dropped, nothing given back" );
+        CHECK( audio::liveRewindTarget( recs, 4, 0, 0, 3584, 0 ) == 3584,
+               "replay: an untagged rewind gives nothing back" );
+        CHECK( audio::liveRewindTarget( recs, 4, 1, 0, 3584, 2000 ) == 2000,
+               "replay: never past the oldest frame the log holds" );
+    }
+
+    audio::FileAudioInput input( fixture );
+    input.setLoop( false );
+    CHECK( input.openDevice() == 0, "replay: the file input opened" );
+    audio::CaptureBridgeParams bp;
+    bp.externalInput  = &input;
+    bp.targetRate     = 48000;
+    bp.capturePages   = false;
+    audio::CaptureBridge bridge;
+    if( !bridge.start( bp ) ) {
+        CHECK( false, "replay: the bridge started" );
+        input.closeDevice();
+        return;
+    }
+    const std::size_t B = 1024;
+    std::vector<std::vector<float> > blk( 32 );   // what each tag got (channel 0)
+    std::vector<float> l( B ), r( B );
+    float *ptrs[ 2 ] = { l.data(), r.data() };
+    auto pullBlock = [&]( std::uint64_t tag, bool wait ) -> std::size_t {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+        std::size_t got = 0;
+        do {
+            got = bridge.pullLive( ptrs, 2, B, 0, tag );
+            if( got || !wait ) break;
+            std::this_thread::sleep_for( std::chrono::microseconds( 300 ) );
+        } while( std::chrono::steady_clock::now() < deadline );
+        blk[ tag ].assign( l.begin(), l.begin() + got );
+        return got;
+    };
+    auto fx = [&]( std::size_t frame ) { return (float) fixtureSample( frame, 0 ) / 32768.0f; };
+    auto isStreamBlock = [&]( std::uint64_t tag, std::size_t streamBlock ) {
+        if( blk[ tag ].size() != B ) return false;
+        for( std::size_t i = 0; i < B; ++i )
+            if( blk[ tag ][ i ] != fx( streamBlock * B + i ) ) return false;
+        return true;
+    };
+    bool ok = true;
+    for( std::uint64_t t = 1; t <= 8; ++t ) ok = pullBlock( t, true ) == B && ok;
+    CHECK( ok && isStreamBlock( 1, 0 ) && isStreamBlock( 8, 7 ),
+           "replay: (precondition) eight blocks of the stream, in order" );
+    const std::size_t again = bridge.rewindLive( 5, 0 );
+    CHECK( again == 4 * B, "replay: entries 5..8 dropped: four blocks are given back" );
+    bool replayOk = true;
+    for( std::uint64_t t = 9; t <= 12; ++t ) {
+        replayOk = pullBlock( t, false ) == B && replayOk;   // no wait: it is all here
+        replayOk = isStreamBlock( t, (std::size_t)( t - 9 + 4 ) ) && replayOk;
+    }
+    CHECK( replayOk, "replay: the next four pulls serve stream blocks 4..7 again, at once" );
+    ok = pullBlock( 13, true ) == B && isStreamBlock( 13, 8 );
+    CHECK( ok, "replay: ...and then the device's next block: no repeat, no skip" );
+    // A second restart drops 12 and 13, after a starve of one block.
+    const std::size_t again2 = bridge.rewindLive( 12, B );
+    CHECK( again2 == B, "replay: with one block starved through, one of two is given back" );
+    ok = pullBlock( 14, false ) == B && isStreamBlock( 14, 8 );
+    CHECK( ok, "replay: ...the newer one (stream block 8: block 7's time had passed)" );
+    ok = pullBlock( 15, true ) == B && isStreamBlock( 15, 9 );
+    CHECK( ok, "replay: ...and the stream goes on" );
+    const audio::CaptureBridgeStats st = bridge.stats();
+    CHECK( st.liveRewinds == 2 && st.liveReplayed == 5 * B,
+           "replay: the bridge counts its rewinds and the frames served again" );
+    bridge.stop();
+    input.closeDevice();
+}
+
 int main()
 {
     // A private scratch directory beside the binary is enough: everything this
@@ -578,6 +677,7 @@ int main()
         const std::string outL   = tmpPath( "rb_out_2ch_left.wav" );
         CHECK( writeFixtureWav( fx, RATE, 2, FRAMES ), "2ch: fixture written" );
         testDeviceWake( fx, FRAMES );
+        testRestartReplay( fx );
 
         std::vector<audio::CaptureWavSink> sinks;
         sinks.push_back( { outAll, 0u } );

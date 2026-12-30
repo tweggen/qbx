@@ -74,6 +74,10 @@ void LiveGraphPump::resetStats()
     resyncFrames_.store( 0, std::memory_order_relaxed );
     resyncs_.store( 0, std::memory_order_relaxed );
     catchUpResyncFrames_.store( 0, std::memory_order_relaxed );
+    restartReplays_.store( 0, std::memory_order_relaxed );          // QBX-530
+    restartUnplayedFrames_.store( 0, std::memory_order_relaxed );
+    restartReplayedFrames_.store( 0, std::memory_order_relaxed );
+    restartStarvedFrames_.store( 0, std::memory_order_relaxed );
     forcedLateCatchUpFrames_.store( 0, std::memory_order_relaxed );
     tornReads_.store( 0, std::memory_order_relaxed );
     loopPasses_.store( 0, std::memory_order_relaxed );
@@ -122,6 +126,7 @@ void LiveGraphPump::start()
     stallSynced_ = false;   // QBX-320: no debt carried in from another run
     resyncDebt_  = 0;
     catchUpDebt_ = 0;       // QBX-323: likewise for skipped positions
+    replayOwed_  = false;   // QBX-530: likewise for a restart's replay
     lateUntil_   = -1;
     lateReleased_ = false;
     waiter_.open();
@@ -237,7 +242,23 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // made the consumer drop them all, and the RT had nothing until this
     // plan's first block came back from its chase and pre-roll.
     if( keepRun ) keptRepositions_.fetch_add( 1, std::memory_order_relaxed );
-    else          ring_.setRun( ++runId_ );
+    else {
+        // QBX-530: A RESTART GIVES THE INPUT BACK. The run the RT is
+        // dropping carried monitored input the stream sources delivered and
+        // nobody will hear; they serve it again at the next block (below,
+        // before the render), so the input keeps its depth - the monitoring
+        // latency and the standing margin (QBX-529) - across the restart.
+        std::uint64_t first = 0;
+        const std::uint64_t unplayed = ring_.setRunCounting( ++runId_, first );
+        if( unplayed > 0 ) {
+            if( !replayOwed_ ) {
+                replayFromTag_    = first + 1;   // tags are write index + 1
+                replayStarveBase_ = ring_.starvedFrames();
+            }
+            replayOwed_ = true;
+            restartUnplayedFrames_.fetch_add( unplayed, std::memory_order_relaxed );
+        }
+    }
     // QBX-449 (kept-live-run-is-not-re-chased; playback inv. 17 as amended):
     // ON A KEPT RUN, A PROCESSOR WHOSE MAPPING DID NOT CHANGE KEEPS ITS OWN
     // RUN TOO. The pump goes on from the end of the queue, so such a
@@ -1214,6 +1235,35 @@ bool LiveGraphPump::renderOneBlock_()
             if( toStall ) resyncFrames_.fetch_add( toStall, std::memory_order_relaxed );
             if( toCatch ) catchUpResyncFrames_.fetch_add( toCatch, std::memory_order_relaxed );
         }
+    }
+
+    // --- QBX-530: the restart's replay, then this block's tag --------------
+    // Owed since applyReposition() dropped a run. Asked here, at the new run's
+    // first block, so a starve between the two (the RT played nothing while
+    // the pump chased) is known and left out (audio::liveRestartReplayFrames()):
+    // the input that would have sounded then is lost to the starve, and only
+    // what is still ahead is served again. Once per device (the sources'
+    // fan-out gate), like the resync above.
+    if( replayOwed_ ) {
+        replayOwed_ = false;
+        const std::uint64_t starvedNow = ring_.starvedFrames();
+        const std::uint64_t starved = starvedNow >= replayStarveBase_ ? starvedNow - replayStarveBase_ : 0;
+        std::uint64_t served = 0;
+        bool          any    = false;
+        for( const twLiveTrackPlan &t : plan->tracks ) {
+            if( !t.input || !t.input->isStream() ) continue;
+            const std::uint64_t r = (std::uint64_t)t.input->rewind( replayFromTag_, starved );
+            served = any ? std::max( served, r ) : r;
+            any    = true;
+        }
+        restartReplays_.fetch_add( 1, std::memory_order_relaxed );
+        restartStarvedFrames_.fetch_add( starved, std::memory_order_relaxed );
+        if( served ) restartReplayedFrames_.fetch_add( served, std::memory_order_relaxed );
+    }
+    {
+        const std::uint64_t tag = ring_.writeIndex() + 1;
+        for( const twLiveTrackPlan &t : plan->tracks )
+            if( t.input && t.input->isStream() ) t.input->tagBlock( tag );
     }
 
     // --- QBX-454: the tail's block at this position (the worker's buffer) ---

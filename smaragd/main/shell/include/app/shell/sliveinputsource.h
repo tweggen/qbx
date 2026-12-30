@@ -66,6 +66,14 @@ public:
     /// ring ONCE per resync, however many sources ask.
     std::size_t discard( std::uint64_t &seen, std::size_t frames );
 
+    /// Pump thread (QBX-530). The ring entry the next block goes into: every
+    /// source of the device is told the same tag, and the device pull of the
+    /// block carries it (CaptureBridge::pullLive()).
+    void tagBlock( std::uint64_t tag ) { tag_ = tag; }
+    /// Pump thread (QBX-530). A restart's replay: ask the device ONCE per
+    /// restart, however many sources ask (the same gate as discard()).
+    std::size_t rewind( std::uint64_t &seen, std::uint64_t fromTag, std::uint64_t starved );
+
     const float *plane( unsigned c ) const
     { return planes_[ c < devChannels_ ? c : 0u ]; }
 
@@ -85,6 +93,9 @@ private:
     std::size_t   got_ = 0;           // ...and how many frames it holds
     std::uint64_t discardSerial_ = 0;
     std::size_t   discarded_ = 0;
+    std::uint64_t tag_ = 0;            // QBX-530: the block's ring entry
+    std::uint64_t rewindSerial_ = 0;
+    std::size_t   rewound_ = 0;
 
     std::atomic<std::uint64_t> pops_{ 0 };
     std::atomic<std::uint64_t> framesPopped_{ 0 };
@@ -131,6 +142,11 @@ public:
     /// the bridge's live ring, once per device (the fan-out's gate). Pump
     /// thread, like pull().
     std::size_t discard( std::size_t frames ) override;
+    /// QBX-530: the ring entry of the next block, and a restart's replay
+    /// (the fan-out's gate: once per device).
+    void        tagBlock( std::uint64_t tag ) override
+    { if( fanout_ ) fanout_->tagBlock( tag ); }
+    std::size_t rewind( std::uint64_t fromTag, std::uint64_t starvedFrames ) override;
     bool        isStream() const override { return true; }
 
     /// The peak of everything pulled since the last call, 0..1, then reset.
@@ -149,6 +165,7 @@ private:
     std::vector<int>     srcOfOut_;          // out channel c <- device channel
     std::uint64_t        seen_ = 0;          // pump thread: the fan-out's serial
     std::uint64_t        discardSeen_ = 0;   // pump thread: ...and its resync's
+    std::uint64_t        rewindSeen_ = 0;    // pump thread: ...and its replay's (QBX-530)
     std::atomic<double>  peak_{ 0.0 };
     std::atomic<std::uint64_t> pulled_{ 0 };
 };

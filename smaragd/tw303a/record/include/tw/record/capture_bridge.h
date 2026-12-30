@@ -122,7 +122,57 @@ struct CaptureBridgeStats {
     // ring did not yet hold a block plus the guard), and primes completed.
     std::uint64_t livePrimeWaits = 0;
     std::uint64_t livePrimes     = 0;
+    // APPENDED (QBX-530): restarts that asked the live pull for its input
+    // back (rewindLive()), the frames it served again, primed pulls that came
+    // back short (an empty or partial pull after the first sound: a silent
+    // block in the monitored input), and the live ring's fill before a fresh
+    // pull - the highest over the last kFillWindow primed pulls, with the
+    // last pull's size and guard - which says whether the standing margin is
+    // still there (liveMarginHeld()).
+    std::uint64_t liveRewinds    = 0;
+    std::uint64_t liveReplayed   = 0;
+    std::uint64_t liveShortPulls = 0;
+    std::uint64_t liveFillHi     = 0;
+    std::uint64_t liveLastPull   = 0;
+    std::uint64_t liveLastGuard  = 0;
+    // The ring held one pull plus its guard before some recent fresh pull:
+    // the standing margin (QBX-529) is there. A margin lost (a restart that
+    // consumed it) shows as a fill that never reaches it again.
+    bool liveMarginHeld() const
+    { return liveLastPull > 0 && liveFillHi >= liveLastPull + liveLastGuard; }
 };
+
+// QBX-530: HOW MUCH OF THE INPUT A RESTART MUST GIVE BACK. A reposition that
+// drops the pump's queued run throws away `unplayed` frames the RT never
+// played, and the monitored input they carried. Serving that input again
+// keeps every later block's input where it was: the monitoring latency and
+// the standing margin (QBX-529) unchanged. But if the RT STARVED between the
+// restart and the new run's first block, that much wall time has passed with
+// nothing played; the input that would have sounded then is lost to the
+// starve, and serving it too would put every later block that much later.
+// So the oldest `starved` frames of the replay are skipped.
+inline std::uint64_t liveRestartReplayFrames( std::uint64_t unplayed, std::uint64_t starved )
+{
+    return unplayed > starved ? unplayed - starved : 0;
+}
+
+// QBX-530: WHAT A RESTART GIVES BACK, as a pure function. The live pull logs
+// what it served, in order: each record is one pull - the ring entry it went
+// into (`tag`, the pump's write index + 1; 0 == untagged) and the span
+// [start, start + frames) of the stream it served. A restart drops every ring
+// entry from `fromTag` on unplayed; the pull then serves again, before
+// anything new, exactly the frames that went into those entries - less the
+// oldest `starved` (the RT starved that long, so their time has passed:
+// liveRestartReplayFrames()) - and never reaches past `oldest`, the first
+// frame the log still holds. Returns the new read cursor (<= `cursor`).
+struct LiveReplayRecord {
+    std::uint64_t tag    = 0;
+    std::uint64_t start  = 0;
+    std::uint64_t frames = 0;
+};
+std::uint64_t liveRewindTarget( const LiveReplayRecord *records, std::size_t n,
+                                std::uint64_t fromTag, std::uint64_t starved,
+                                std::uint64_t cursor, std::uint64_t oldest );
 
 // QBX-529: THE LIVE PULL'S STANDING MARGIN, as a pure function so it can be
 // gated without a thread. How many frames a pull of `frames` may take from a
@@ -267,8 +317,19 @@ public:
     /// the app's ten-line adapter (L1b/L3b) forwards to this.
     ///
     /// Called on the PUMP THREAD: no lock, no allocation, no blocking.
+    ///
+    /// QBX-530: `tag` names the pump's ring entry the pull goes into (0 ==
+    /// untagged), so rewindLive() can serve again what went into entries a
+    /// restart dropped. Served frames come out of the replay first.
     std::size_t pullLive( float *const *out, std::size_t channels,
-                          std::size_t frames, offset_t pos = 0 );
+                          std::size_t frames, offset_t pos = 0,
+                          std::uint64_t tag = 0 );
+
+    /// QBX-530: a restart dropped every entry from `fromTag` on unplayed:
+    /// serve the frames that went into them again, before anything new, less
+    /// the oldest `starvedFrames` (liveRewindTarget()). Returns how many
+    /// frames will be served again. Same thread and rules as pullLive().
+    std::size_t rewindLive( std::uint64_t fromTag, std::uint64_t starvedFrames );
 
     /// Drop up to `frames` of the OLDEST frames the live ring holds and return
     /// how many were dropped (QBX-320: the pump's resync after a transport
@@ -398,6 +459,32 @@ private:
     // which are never concurrent with pullLive()).
     bool          livePrimed_      = false;
     std::int64_t  liveGuardFrames_ = -1;
+
+    // QBX-530: the replay log (pump thread; reset by start() and clearLive()).
+    // `replayLog_` holds the last `replayCap_` frames popped off the live
+    // ring, interleaved like it; `logWritten_` counts every frame appended,
+    // `logCursor_` every frame served (== logWritten_ unless a rewind is
+    // being served). The records say which pull served what (see
+    // liveRewindTarget()).
+    static constexpr std::size_t kReplayRecords = 64;
+    void deinterleaveOut_( float *const *out, std::size_t channels,
+                           const float *src, std::size_t ringCh,
+                           std::size_t frames, std::size_t outOffset ) const;
+    std::vector<float>  replayLog_;
+    std::size_t         replayCap_  = 0;
+    std::uint64_t       logWritten_ = 0;
+    std::uint64_t       logCursor_  = 0;
+    LiveReplayRecord    records_[kReplayRecords];
+    std::size_t         recN_       = 0;   // records held (oldest first, ring order)
+    std::size_t         recFirst_   = 0;   // index of the oldest
+    std::atomic<std::uint64_t> liveRewinds_{ 0 };
+    std::atomic<std::uint64_t> liveReplayed_{ 0 };
+    std::atomic<std::uint64_t> liveShortPulls_{ 0 };
+    static constexpr std::size_t kFillWindow = 32;
+    std::atomic<std::uint32_t> fillWin_[kFillWindow];
+    std::size_t                fillNext_ = 0;   // pump thread
+    std::atomic<std::uint32_t> lastPull_{ 0 };
+    std::atomic<std::uint32_t> lastGuard_{ 0 };
 
     // Live-ring pop scratch. Written only by the pump thread inside pullLive.
     std::vector<float> liveScratch_;

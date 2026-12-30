@@ -281,7 +281,7 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
     // or consumes/pops an entry, and the ring is finitely deep, so this can be
     // reached only by a corrupted ring. It exists because this runs on the RT
     // thread, where an unbounded loop is a hang rather than a bug report.
-    const int kMaxSteps = 64 + 4 * (int)ring.depth();
+    const int kMaxSteps = 64 + 4 * (int)ring.capacity();
 
     for( int step = 0; done < frames && step < kMaxSteps; ++step ) {
         twLiveRingEntry e;
@@ -290,6 +290,7 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
             // there: silence, or the frozen lane alone. Never a wait.
             ++stats.starved;
             stats.framesSilent += (std::uint32_t)( frames - done );
+            stats.framesStarved += (std::uint32_t)( frames - done );   // QBX-530
             break;
         }
         if( e.startPos < 0 || e.frames == 0 || !e.data ) {
@@ -320,6 +321,10 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         if( entryPos + (std::int64_t)entryLeft <= want ) {
             // WHOLLY BEHIND: the RT has moved past it (a seek forward, or a
             // callback that ran late). Drop it and look at the next one.
+            // QBX-530: claimed - its time has passed, a restart must not give
+            // its input back (a refused claim is an abandoned entry, dropped
+            // just the same).
+            (void)ring.claimHead( e.runId );
             ring.pop();
             reader.rewind();
             ++stats.dropped;
@@ -339,6 +344,13 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
             // Partially behind: skip the head of it and re-decide.
             reader.cursor += (std::uint32_t)( want - entryPos );
             continue;
+        }
+
+        // QBX-530: THE CLAIM. From here the entry is played: claimed under
+        // its run, or - the producer bumped the run since the check above -
+        // refused, dropped and counted by the producer's setRunCounting().
+        if( !ring.claimHead( e.runId ) ) {
+            ring.pop(); reader.rewind(); ++stats.dropped; continue;
         }
 
         // OVERLAP. The verdict is per ENTRY, so a partially consumed entry
@@ -494,6 +506,7 @@ std::uint32_t mixStreamSpans( float *const *out, float **scratch, std::size_t ou
         stats.fluxHandoffs += part.fluxHandoffs;
         stats.framesSummed += part.framesSummed;
         stats.framesSilent += part.framesSilent;
+        stats.framesStarved += part.framesStarved;   // QBX-530
         if( stats.firstSummedAt == twLiveStreamStats::kNone &&
             part.firstSummedAt != twLiveStreamStats::kNone )
             stats.firstSummedAt = (std::uint32_t)off + part.firstSummedAt;   // QBX-522
@@ -517,12 +530,18 @@ void twLiveMixRing::reset( std::uint32_t channels, std::uint32_t framesPerEntry,
     frames_   = framesPerEntry;
     depth_    = ( framesPerEntry == 0 ) ? 0 : depth;
 
-    buf_.assign( (std::size_t)channels_ * frames_ * depth_, 0.0f );
-    fluxBuf_.assign( (std::size_t)channels_ * frames_ * depth_, 0.0f );
-    slots_.assign( depth_, Slot{} );
+    cap_      = depth_ * kCapacityFactor;   // QBX-530
+
+    buf_.assign( (std::size_t)channels_ * frames_ * cap_, 0.0f );
+    fluxBuf_.assign( (std::size_t)channels_ * frames_ * cap_, 0.0f );
+    slots_.assign( cap_, Slot{} );
     head_.store( 0, std::memory_order_relaxed );
     tail_.store( 0, std::memory_order_relaxed );
     run_.store( 0, std::memory_order_relaxed );
+    claim_.store( 0, std::memory_order_relaxed );       // QBX-530
+    runStart_.store( 0, std::memory_order_relaxed );
+    counted_ = 0;
+    starvedFrames_.store( 0, std::memory_order_relaxed );
     cutEpoch_.store( 0, std::memory_order_relaxed );
     cutBeforeGen_.store( 0, std::memory_order_relaxed );
     cutFluxTag_.store( 0, std::memory_order_relaxed );
@@ -630,11 +649,18 @@ float *twLiveMixRing::beginWrite()
     if( depth_ == 0 ) return nullptr;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
     const std::uint64_t t = tail_.load( std::memory_order_acquire );
-    if( h - t >= (std::uint64_t)depth_ ) {
+    // QBX-530: the CURRENT run is bounded by the depth (the pacing), the
+    // ring by its capacity. An abandoned run waiting for the consumer to drop
+    // it no longer keeps the new run out: a restart on a full ring wrote
+    // nothing until the RT's next callback had dropped the old entries, and
+    // that callback found nothing - a block of the whole lane at 0.
+    const std::uint64_t rs  = runStart_.load( std::memory_order_relaxed );
+    const std::uint64_t cur = h - std::max( t, rs );
+    if( cur >= (std::uint64_t)depth_ || h - t >= (std::uint64_t)cap_ ) {
         overruns_.fetch_add( 1, std::memory_order_relaxed );
         return nullptr;   // the RT is not draining: DROP, never block or grow
     }
-    const std::size_t idx = (std::size_t)( h % depth_ );
+    const std::size_t idx = (std::size_t)( h % cap_ );
     return buf_.data() + idx * (std::size_t)channels_ * frames_;
 }
 
@@ -642,7 +668,7 @@ float *twLiveMixRing::fluxWrite()
 {
     if( depth_ == 0 ) return nullptr;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
-    const std::size_t idx = (std::size_t)( h % depth_ );
+    const std::size_t idx = (std::size_t)( h % cap_ );
     return fluxBuf_.data() + idx * (std::size_t)channels_ * frames_;
 }
 
@@ -653,7 +679,7 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
 {
     if( depth_ == 0 ) return;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
-    const std::size_t idx = (std::size_t)( h % depth_ );
+    const std::size_t idx = (std::size_t)( h % cap_ );
     Slot &s          = slots_[idx];
     s.runId          = run_.load( std::memory_order_relaxed );
     s.startPos       = startPos;
@@ -682,7 +708,7 @@ bool twLiveMixRing::peekAt( std::uint32_t i, twLiveRingEntry &out ) const
     const std::uint64_t h = head_.load( std::memory_order_acquire );
     if( t >= h ) return false;
 
-    const std::size_t idx = (std::size_t)( t % depth_ );
+    const std::size_t idx = (std::size_t)( t % cap_ );
     const Slot &s         = slots_[idx];
     out.startPos       = s.startPos;
     out.runId          = s.runId;
@@ -712,9 +738,60 @@ void twLiveMixRing::pop()
 
 std::uint32_t twLiveMixRing::pending() const
 {
-    const std::uint64_t t = tail_.load( std::memory_order_relaxed );
-    const std::uint64_t h = head_.load( std::memory_order_acquire );
-    return (std::uint32_t)( h - t );
+    const std::uint64_t t  = tail_.load( std::memory_order_relaxed );
+    const std::uint64_t h  = head_.load( std::memory_order_acquire );
+    const std::uint64_t rs = runStart_.load( std::memory_order_acquire );
+    const std::uint64_t from = std::max( t, rs );
+    return h > from ? (std::uint32_t)( h - from ) : 0u;
+}
+
+// QBX-530: the run and the claim count in one word (see setRunCounting()).
+namespace {
+inline std::uint64_t claimWord( std::uint64_t run, std::uint32_t claimed )
+{
+    return ( ( run & 0xffffffffull ) << 32 ) | (std::uint64_t)claimed;
+}
+}  // namespace
+
+std::uint64_t twLiveMixRing::setRunCounting( std::uint64_t runId, std::uint64_t &firstUnplayed )
+{
+    run_.store( runId, std::memory_order_seq_cst );
+    // One read-modify-write: from here the consumer's claims are refused for
+    // every older entry, and `claimed` is exactly what it claimed before.
+    std::uint64_t c = claim_.load( std::memory_order_seq_cst );
+    while( !claim_.compare_exchange_weak( c, claimWord( runId, (std::uint32_t)c ),
+                                          std::memory_order_seq_cst ) ) {}
+    const std::uint64_t h = head_.load( std::memory_order_relaxed );
+    runStart_.store( h, std::memory_order_release );
+    // The claim count is the low 32 bits of an entry index: lift it back
+    // next to the write index (an entry index never runs 2^32 ahead of it).
+    const std::uint32_t lo = (std::uint32_t)c;
+    std::uint64_t claimed = ( h & ~0xffffffffull ) | lo;
+    if( claimed > h ) claimed -= 0x100000000ull;
+    std::uint64_t from = std::max( claimed, counted_ );
+    const std::uint64_t floorIdx = h > cap_ ? h - cap_ : 0;   // never a slot reused
+    if( from < floorIdx ) from = floorIdx;
+    std::uint64_t frames = 0;
+    if( depth_ != 0 )
+        for( std::uint64_t i = from; i < h; ++i )
+            frames += slots_[(std::size_t)( i % cap_ )].frames;
+    counted_      = h;
+    firstUnplayed = from;
+    return frames;
+}
+
+bool twLiveMixRing::claimHead( std::uint64_t entryRun )
+{
+    const std::uint64_t t    = tail_.load( std::memory_order_relaxed );
+    const std::uint32_t want = (std::uint32_t)( t + 1 );
+    std::uint64_t c = claim_.load( std::memory_order_seq_cst );
+    for( ;; ) {
+        if( ( c >> 32 ) != ( entryRun & 0xffffffffull ) ) return false;
+        if( (std::int32_t)( (std::uint32_t)c - want ) >= 0 ) return true;   // already claimed
+        if( claim_.compare_exchange_weak( c, claimWord( entryRun, want ),
+                                          std::memory_order_seq_cst ) )
+            return true;
+    }
 }
 
 void twLiveMixRing::noteStream( const twLiveStreamStats &s )
@@ -728,6 +805,8 @@ void twLiveMixRing::noteStream( const twLiveStreamStats &s )
     if( s.fluxHandoffs ) fluxHandoffs_.fetch_add( s.fluxHandoffs, std::memory_order_relaxed );
     if( s.framesSummed )
         delivered_.fetch_add( s.framesSummed, std::memory_order_relaxed );
+    if( s.framesStarved )   // QBX-530
+        starvedFrames_.fetch_add( s.framesStarved, std::memory_order_release );
 }
 
 void twLiveMixRing::noteOutcome( twLiveMixOutcome o )
