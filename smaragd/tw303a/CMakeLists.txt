@@ -624,6 +624,7 @@ tw_module(playback
         playback/include/tw/playback/twliveeventclock.h
         playback/include/tw/playback/twlivering.h
         playback/include/tw/playback/twliveplan.h
+        playback/include/tw/playback/twliverecord.h
         playback/include/tw/playback/twlivepump.h
         playback/include/tw/playback/twliverender.h
         playback/include/tw/playback/twlivetail.h
@@ -635,6 +636,7 @@ tw_module(playback
         playback/src/audio_engine.cc
         playback/src/twlivering.cc
         playback/src/twliveplan.cc
+        playback/src/twliverecord.cc
         playback/src/twlivepump.cc
         playback/src/twliverender.cc
         playback/src/twlivetail.cc

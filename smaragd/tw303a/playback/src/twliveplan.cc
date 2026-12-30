@@ -178,10 +178,7 @@ bool twLivePlan::finalize( const twLivePlan *previous )
         // The previous plan's line for (key, slot), if any: it keeps a line
         // alive at delay 0 and widens this one to hold its tap.
         auto prevLine = [previous]( std::uint64_t key, int slot ) -> const DelayLine * {
-            if( !previous || key == 0 ) return nullptr;
-            for( const DelayLine &l : previous->scratch_.lines )
-                if( l.key == key && l.slot == slot ) return &l;
-            return nullptr;
+            return carrySource( previous, key, slot );
         };
         auto want = [&]( int ti, int slot, std::uint32_t delay ) {
             const DelayLine *pl = prevLine( tracks[(std::size_t)ti].key, slot );
@@ -300,62 +297,23 @@ twLivePlan::DelayLine *twLivePlan::findDelayLine( int track, int slot ) const
     return nullptr;
 }
 
+twLivePlan::DelayLine *twLivePlan::carrySource( const twLivePlan *prev, std::uint64_t key,
+                                               int slot )
+{
+    if( !prev || key == 0 ) return nullptr;
+    for( DelayLine &l : prev->scratch_.lines )
+        if( l.key == key && l.slot == slot ) return &l;
+    return nullptr;
+}
+
 void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels,
                                length_t frames )
 {
-    if( !line.buf || line.cap == 0 || frames <= 0 ) return;
-    const std::size_t cap = line.cap;
-    const std::size_t n   = (std::size_t)frames;
-    const idx_t       nch = std::min<idx_t>( channels, line.channels );
-    // The fade's old tap is read only while the ring still holds it.
-    const bool fadeTap = line.fadeDone < line.fadeLen &&
-                         (std::size_t)line.fadeFromDelay + n <= cap;
-    const bool fadeIn  = line.validFrom > 0 && line.fadeLen > 0 &&
-                         line.run < line.validFrom + line.fadeLen;
-    // QBX-493: A LINE READS ONLY FRAMES IT WAS WRITTEN. Frame i of this
-    // block is read `d` back; that source exists iff d <= hb + i, with hb the
-    // frames the line held before the block (`history`, carried and
-    // counted). Anything older is silence, and its ring memory is never
-    // touched - so a ring needs no zero-fill (finalize() takes it from the
-    // pool as it is) and a ring moved out of a line leaves nothing readable.
-    const std::uint64_t hb = std::min<std::uint64_t>( line.history, (std::uint64_t)cap );
-    for( idx_t c = 0; c < nch; ++c ) {
-        float *ring = line.buf + (std::size_t)c * cap;
-        float *x    = io[c];
-        std::size_t w = line.write;
-        for( std::size_t i = 0; i < n; ++i ) {
-            ring[w] = x[i];
-            if( ++w == cap ) w = 0;
-        }
-        // Frame i was written at write + i; its delayed source is
-        // write + i - delay (cap > delay, so the modulus is exact).
-        std::size_t r = ( line.write + cap - (std::size_t)line.delay ) % cap;
-        std::size_t o = ( line.write + cap - std::min<std::size_t>( line.fadeFromDelay, cap - 1 ) ) % cap;
-        for( std::size_t i = 0; i < n; ++i ) {
-            float v = (std::uint64_t)line.delay <= hb + i ? ring[r] : 0.0f;
-            if( fadeIn ) {
-                const std::uint64_t g = line.run + i;
-                if( g < line.validFrom ) v = 0.0f;
-                else if( g < line.validFrom + line.fadeLen )
-                    v *= (float)( g - line.validFrom ) / (float)line.fadeLen;
-            }
-            if( fadeTap && line.fadeDone + i < line.fadeLen ) {
-                // o + t(n - o): two equal taps blend to exactly the tap.
-                const float old = (std::uint64_t)line.fadeFromDelay <= hb + i ? ring[o] : 0.0f;
-                const float t = (float)( line.fadeDone + i ) / (float)line.fadeLen;
-                v = old + t * ( v - old );
-            }
-            x[i] = v;
-            if( ++r == cap ) r = 0;
-            if( ++o == cap ) o = 0;
-        }
-    }
-    line.write = ( line.write + n ) % cap;
-    line.run  += n;
-    line.history = std::min<std::uint64_t>( (std::uint64_t)cap, line.history + n );
-    line.timeline = std::min<std::uint64_t>( (std::uint64_t)cap, line.timeline + n );
-    if( line.fadeDone < line.fadeLen )
-        line.fadeDone = (std::uint32_t)std::min<std::size_t>( line.fadeLen, line.fadeDone + n );
+    // QBX-502 (plan 61 M4): the alignment or bypass line is a STREAM record;
+    // its block is the record's stream step - written at the frontier, read
+    // back through the line's tap (its crossfade and fade-in), bit for bit
+    // what this function always did.
+    line.streamStep( line, io, channels, frames );
 }
 
 namespace {
@@ -384,38 +342,42 @@ unsigned twLivePlan::carryDelayLine( DelayLine *from, DelayLine &to,
                                      std::uint32_t fadeFrames, CarryMode mode )
 {
     if( !to.buf || to.cap == 0 ) return 0u;
-    std::size_t h = 0;
+    // QBX-502 (plan 61 M4): `to` CONTINUES `from`'s stream record - the same
+    // identity in the next plan. It takes the newest frames `from` holds
+    // WITH THEIR STREAM INDICES (`frontier`, and `floor` h frames below it)
+    // and the part of them that is this timeline's. With no `from` the
+    // stream ran undelayed before: `to` holds nothing (floor = frontier).
+    std::size_t   h  = 0;
     std::uint64_t tl = 0;
-    std::size_t   w = 0;
+    offset_t      f  = to.frontier;
     if( from && from->buf && from->cap > 0 && mode == CarryMode::Swap && from->ring && to.ring &&
         from->cap == to.cap && from->channels == to.channels ) {
-        // QBX-493: THE RING MOVES. `to` takes `from`'s ring with its write
-        // index and its counts; `from` takes `to`'s fresh one and holds
-        // nothing (history 0: runDelayLine reads none of it, and a later
-        // carry from it copies none). One owner each, before and after.
+        // QBX-493: THE RING MOVES. `to` takes `from`'s ring with its indices
+        // and its counts; `from` takes `to`'s fresh one and holds nothing
+        // (held() 0: no read reaches into it, and a later carry from it
+        // copies none). One owner each, before and after.
         std::swap( from->ring, to.ring );
         std::swap( from->buf, to.buf );
-        h  = (std::size_t)std::min<std::uint64_t>( (std::uint64_t)to.cap, from->history );
+        h  = (std::size_t)std::min<std::uint64_t>( (std::uint64_t)to.cap, from->held() );
         tl = std::min<std::uint64_t>( (std::uint64_t)h, from->timeline );
-        w  = from->write;
-        from->history  = 0;
-        from->timeline = 0;
-        from->write    = 0;
+        f  = from->frontier;
+        from->forget();
         gCarrySwaps.fetch_add( 1, std::memory_order_relaxed );
     } else if( from && from->buf && from->cap > 0 ) {
-        // The newest h frames of `from`, oldest first, ending just before
-        // to.write = 0. QBX-452: only what `from` really holds, which it
-        // counts itself (its `run` counts frames since ITS adoption: a plan
-        // adopted and replaced with no block between had run 0 and threw the
-        // history away). QBX-493: only those frames are copied, in at most
-        // two runs per side; nothing past them is read (runDelayLine).
-        h = (std::size_t)std::min<std::uint64_t>( std::min( from->cap, to.cap ), from->history );
+        // The newest h frames of `from`, each to the same stream index in
+        // `to`'s ring. QBX-452: only what `from` really holds, which it
+        // counts itself (its tap's `run` counts frames since ITS adoption: a
+        // plan adopted and replaced with no block between had run 0 and threw
+        // the history away). QBX-493: only those frames are copied, in at
+        // most two runs per side; nothing past them is read.
+        h = (std::size_t)std::min<std::uint64_t>( std::min( from->cap, to.cap ), from->held() );
+        f = from->frontier;
         const idx_t nch = std::min( from->channels, to.channels );
         for( idx_t c = 0; c < nch; ++c ) {
-            const float *src = from->buf + (std::size_t)c * from->cap;
-            float       *dst = to.buf + (std::size_t)c * to.cap;
-            std::size_t r    = ( from->write + from->cap - h ) % from->cap;
-            std::size_t wi   = to.cap - h;
+            const float *src = from->channel( c );
+            float       *dst = to.channel( c );
+            std::size_t r    = from->at( f - (offset_t)h );
+            std::size_t wi   = to.at( f - (offset_t)h );
             std::size_t left = h;
             while( left > 0 ) {
                 const std::size_t k = std::min( { left, from->cap - r, to.cap - wi } );
@@ -428,14 +390,13 @@ unsigned twLivePlan::carryDelayLine( DelayLine *from, DelayLine &to,
         // A channel `from` did not have holds nothing: it is silence, which
         // the read rule cannot tell from history - so it is written.
         for( idx_t c = nch; c < to.channels && h > 0; ++c )
-            std::fill( to.buf + (std::size_t)c * to.cap,
-                       to.buf + (std::size_t)( c + 1 ) * to.cap, 0.0f );
+            std::fill( to.channel( c ), to.channel( c ) + to.cap, 0.0f );
         tl = std::min<std::uint64_t>( (std::uint64_t)h, from->timeline );
         gCarryCopied.fetch_add( (std::uint64_t)h * (std::uint64_t)nch, std::memory_order_relaxed );
     }
-    to.write    = w;
+    to.frontier = f;
+    to.floor    = f - (offset_t)h;
     to.run      = 0;
-    to.history  = h;
     // QBX-442: the part of it that is this timeline's, carried the same way.
     to.timeline = tl;
     // With no line before, the stream ran UNDELAYED: tap 0 is the old tap.
@@ -453,73 +414,6 @@ unsigned twLivePlan::carryDelayLine( DelayLine *from, DelayLine &to,
     if( to.delay > oldDelay ) out |= kCarryGrew;
     if( to.validFrom > 0 )    out |= kCarryHole;
     return out;
-}
-
-// --- QBX-493: the delay rings' pool -----------------------------------------
-
-namespace {
-struct RingPoolState {
-    std::mutex mu;
-    std::vector<std::pair<std::size_t, float *> > free;   // (floats, buffer)
-    std::size_t floats = 0;
-    std::atomic<std::uint64_t> allocs{ 0 }, reuses{ 0 }, returns{ 0 }, frees{ 0 };
-    RingPoolState() { free.reserve( 512 ); }
-};
-// Never destroyed: a plan may outlive static destruction order.
-RingPoolState &ringPool()
-{
-    static RingPoolState *p = new RingPoolState();
-    return *p;
-}
-}  // namespace
-
-void twLiveRingPool::Give::operator()( float *p ) const
-{
-    if( !p ) return;
-    RingPoolState &rp = ringPool();
-    {
-        std::unique_lock<std::mutex> lock( rp.mu, std::try_to_lock );
-        if( lock.owns_lock() && rp.floats + floats <= kMaxPooledFloats &&
-            rp.free.size() < rp.free.capacity() ) {
-            rp.free.emplace_back( floats, p );
-            rp.floats += floats;
-            rp.returns.fetch_add( 1, std::memory_order_relaxed );
-            return;
-        }
-    }
-    rp.frees.fetch_add( 1, std::memory_order_relaxed );
-    delete[] p;
-}
-
-twLiveRingPool::Ring twLiveRingPool::take( std::size_t floats )
-{
-    if( floats == 0 ) return Ring( nullptr, Give{ 0 } );
-    RingPoolState &rp = ringPool();
-    {
-        std::lock_guard<std::mutex> lock( rp.mu );
-        for( std::size_t i = rp.free.size(); i-- > 0; ) {
-            if( rp.free[i].first != floats ) continue;
-            float *p = rp.free[i].second;
-            rp.free[i] = rp.free.back();
-            rp.free.pop_back();
-            rp.floats -= floats;
-            rp.reuses.fetch_add( 1, std::memory_order_relaxed );
-            return Ring( p, Give{ floats } );
-        }
-    }
-    rp.allocs.fetch_add( 1, std::memory_order_relaxed );
-    return Ring( new float[floats], Give{ floats } );   // uninitialised, by design
-}
-
-std::uint64_t twLiveRingPool::allocs()  { return ringPool().allocs.load( std::memory_order_relaxed ); }
-std::uint64_t twLiveRingPool::reuses()  { return ringPool().reuses.load( std::memory_order_relaxed ); }
-std::uint64_t twLiveRingPool::returns() { return ringPool().returns.load( std::memory_order_relaxed ); }
-std::uint64_t twLiveRingPool::frees()   { return ringPool().frees.load( std::memory_order_relaxed ); }
-std::size_t   twLiveRingPool::pooledFloats()
-{
-    RingPoolState &rp = ringPool();
-    std::lock_guard<std::mutex> lock( rp.mu );
-    return rp.floats;
 }
 
 float *twLivePlan::scratch( int track, int which ) const

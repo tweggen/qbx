@@ -7349,7 +7349,7 @@ int main(int argc, char **argv)
             twLivePlan::carryDelayLine(nullptr, b, 64);
             feed(b, 0);                               // 256 frames written, of 400
             twLivePlan::carryDelayLine(&b, c, 64);
-            CHECK(c.history == (std::uint64_t) BLOCK && c.validFrom == 400u - (std::uint64_t) BLOCK,
+            CHECK(c.held() == (std::uint64_t) BLOCK && c.validFrom == 400u - (std::uint64_t) BLOCK,
                   "QBX-452: a line's history counts only the frames really written into it");
         }
     }
@@ -7516,7 +7516,7 @@ int main(int argc, char **argv)
                 run(*m0, 375);
                 const float *b0 = m0->buf;
                 twLivePlan::carryDelayLine(m0, *m1, 120, CM::Swap);
-                const bool moved = m1->buf == b0 && m0->history == 0 && m0->buf != b0;
+                const bool moved = m1->buf == b0 && m0->held() == 0 && m0->buf != b0;
                 run(*m1, 188);
                 twLivePlan::carryDelayLine(m1, *m1b, 120, CM::Swap);
                 twLivePlan::carryDelayLine(m1b, *m2, 120, CM::Swap);
@@ -7558,6 +7558,368 @@ int main(int argc, char **argv)
                     CHECK(bad == 0, "QBX-493: neither tap of a crossfade reads a frame the line was "
                                     "not written");
                 }
+            }
+        }
+    }
+
+    // QBX-502 (plan 61 M4, §3.2; playback invs. 44-46): THE LIVE OUTPUT
+    // RECORD. The alignment line is the track output's record and the bypass
+    // line the insert input's, both STREAM records read through a tap. A
+    // representation change: (R) a stream read equals the delay line this
+    // replaced, sample for sample - a copy of main's runDelayLine(),
+    // carryDelayLine() (copy mode) and the bypass history read, kept here as
+    // the reference - over random delays, carries (grows, shrinks, 0 -> N,
+    // past the history, from no line), block sizes and timeline cuts, with
+    // the crossfade and the fade-in both exercised; (T) the timeline count is
+    // zeroed by leaveTimeline() and the history it offers is then silence
+    // while the frames stay held (the pump's reposition: QBX-442 (3) below);
+    // (M) a material read reports MISSING outside [floor, frontier) and
+    // nothing else; (C) carry is by identity, (key, slot), not by a line's
+    // place in the plan - directly and through the pump's adoption.
+    // Sabotage (QBX-502's PR): (a) read by material instead of stream fails
+    // (R); (b) drop the fade-in below validFrom fails (R) and QBX-493's no-hole
+    // case; (c) carry by plan index fails (C).
+    {
+        printf("\n=== QBX-502: the live output record (stream reads) ===\n");
+        constexpr length_t BLOCK = 256;
+        constexpr idx_t    CH    = 2;
+        // --- the reference: main's delay line, verbatim in its arithmetic.
+        struct RefLine {
+            idx_t channels = CH;
+            std::uint32_t delay = 0;
+            std::size_t cap = 0, write = 0;
+            std::uint32_t fadeFromDelay = 0, fadeLen = 0, fadeDone = 0;
+            std::uint64_t run = 0, validFrom = 0, history = 0, timeline = 0;
+            std::vector<float> buf;
+        };
+        auto refRun = [](RefLine &line, float *const *io, idx_t channels, length_t frames) {
+            if (line.buf.empty() || line.cap == 0 || frames <= 0) return;
+            const std::size_t cap = line.cap;
+            const std::size_t n   = (std::size_t)frames;
+            const idx_t       nch = std::min<idx_t>(channels, line.channels);
+            const bool fadeTap = line.fadeDone < line.fadeLen &&
+                                 (std::size_t)line.fadeFromDelay + n <= cap;
+            const bool fadeIn  = line.validFrom > 0 && line.fadeLen > 0 &&
+                                 line.run < line.validFrom + line.fadeLen;
+            const std::uint64_t hb = std::min<std::uint64_t>(line.history, (std::uint64_t)cap);
+            for (idx_t c = 0; c < nch; ++c) {
+                float *ring = line.buf.data() + (std::size_t)c * cap;
+                float *x    = io[c];
+                std::size_t w = line.write;
+                for (std::size_t i = 0; i < n; ++i) { ring[w] = x[i]; if (++w == cap) w = 0; }
+                std::size_t r = (line.write + cap - (std::size_t)line.delay) % cap;
+                std::size_t o = (line.write + cap - std::min<std::size_t>(line.fadeFromDelay, cap - 1)) % cap;
+                for (std::size_t i = 0; i < n; ++i) {
+                    float v = (std::uint64_t)line.delay <= hb + i ? ring[r] : 0.0f;
+                    if (fadeIn) {
+                        const std::uint64_t g = line.run + i;
+                        if (g < line.validFrom) v = 0.0f;
+                        else if (g < line.validFrom + line.fadeLen)
+                            v *= (float)(g - line.validFrom) / (float)line.fadeLen;
+                    }
+                    if (fadeTap && line.fadeDone + i < line.fadeLen) {
+                        const float old = (std::uint64_t)line.fadeFromDelay <= hb + i ? ring[o] : 0.0f;
+                        const float t = (float)(line.fadeDone + i) / (float)line.fadeLen;
+                        v = old + t * (v - old);
+                    }
+                    x[i] = v;
+                    if (++r == cap) r = 0;
+                    if (++o == cap) o = 0;
+                }
+            }
+            line.write = (line.write + n) % cap;
+            line.run  += n;
+            line.history  = std::min<std::uint64_t>((std::uint64_t)cap, line.history + n);
+            line.timeline = std::min<std::uint64_t>((std::uint64_t)cap, line.timeline + n);
+            if (line.fadeDone < line.fadeLen)
+                line.fadeDone = (std::uint32_t)std::min<std::size_t>(line.fadeLen, line.fadeDone + n);
+        };
+        auto refCarry = [](const RefLine *from, RefLine &to, std::uint32_t fadeFrames) {
+            std::size_t h = 0;
+            std::uint64_t tl = 0;
+            if (from && !from->buf.empty() && from->cap > 0) {
+                h = (std::size_t)std::min<std::uint64_t>(std::min(from->cap, to.cap), from->history);
+                const idx_t nch = std::min(from->channels, to.channels);
+                for (idx_t c = 0; c < nch; ++c) {
+                    const float *src = from->buf.data() + (std::size_t)c * from->cap;
+                    float       *dst = to.buf.data() + (std::size_t)c * to.cap;
+                    std::size_t r = (from->write + from->cap - h) % from->cap, wi = to.cap - h, left = h;
+                    while (left > 0) {
+                        const std::size_t k = std::min({ left, from->cap - r, to.cap - wi });
+                        std::copy(src + r, src + r + k, dst + wi);
+                        left -= k; r = (r + k) % from->cap; wi = (wi + k) % to.cap;
+                    }
+                }
+                tl = std::min<std::uint64_t>((std::uint64_t)h, from->timeline);
+            }
+            to.write = 0; to.run = 0; to.history = h; to.timeline = tl;
+            const std::uint32_t oldDelay = from ? from->delay : 0u;
+            to.validFrom = to.delay > h ? (std::uint64_t)(to.delay - h) : 0u;
+            to.fadeFromDelay = 0; to.fadeLen = 0; to.fadeDone = 0;
+            if (fadeFrames > 0 && (oldDelay != to.delay || to.validFrom > 0)) {
+                to.fadeFromDelay = oldDelay;
+                to.fadeLen       = fadeFrames;
+                to.fadeDone      = oldDelay != to.delay ? 0u : fadeFrames;
+            }
+        };
+        auto refBack = [](const RefLine &l, float *const *dst, idx_t channels, length_t back, length_t n) {
+            const std::size_t cap = l.cap;
+            for (idx_t c = 0; c < channels; ++c) {
+                float *d = dst[c];
+                if (c >= l.channels || cap == 0 || back <= 0 || (std::size_t)back > cap) {
+                    std::fill(d, d + n, 0.0f);
+                    continue;
+                }
+                const float *ring = l.buf.data() + (std::size_t)c * cap;
+                const std::uint64_t held = std::min<std::uint64_t>(l.timeline, (std::uint64_t)cap);
+                std::size_t r = (l.write + cap - (std::size_t)back) % cap;
+                for (length_t i = 0; i < n; ++i) {
+                    d[i] = (std::uint64_t)(back - i) <= held ? ring[r] : 0.0f;
+                    if (++r == cap) r = 0;
+                }
+            }
+        };
+
+        // (R) THE STREAM READ EQUALS THE DELAY LINE, over a seeded random walk.
+        {
+            std::uint64_t seed = 0x502502u;
+            auto rnd = [&seed](std::uint64_t m) {
+                seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                return (seed >> 33) % m;
+            };
+            const std::uint32_t delays[] = { 0, 37, 100, 255, 256, 700, 1500, 4000 };
+            std::vector<std::vector<float>> store;   // the records' borrowed storage
+            store.reserve(256);
+            auto mkRec = [&](std::uint32_t delay, std::size_t cap) {
+                twLivePlan::DelayLine l;
+                l.channels = CH; l.delay = delay; l.cap = cap;
+                // NaN: a record that reads a frame it was not written shows it.
+                store.emplace_back((std::size_t)CH * cap, std::numeric_limits<float>::quiet_NaN());
+                l.buf = store.back().data();
+                return l;
+            };
+            auto mkRef = [&](std::uint32_t delay, std::size_t cap) {
+                RefLine l; l.delay = delay; l.cap = cap;
+                l.buf.assign((std::size_t)CH * cap, 0.0f);
+                return l;
+            };
+            twLivePlan::DelayLine rec = mkRec(0, (std::size_t)BLOCK);
+            RefLine ref = mkRef(0, (std::size_t)BLOCK);
+            long long g = 0;
+            std::uint64_t frames = 0, off = 0, xfadeFrames = 0, fadeInFrames = 0, holes = 0,
+                          backReads = 0, backOff = 0, cuts = 0, steps = 0;
+            std::vector<float> a((std::size_t)BLOCK), b((std::size_t)BLOCK),
+                               ra((std::size_t)BLOCK), rb((std::size_t)BLOCK);
+            for (int plan = 0; plan < 160; ++plan) {
+                // A new plan: a new tap, a capacity as finalize() sizes it
+                // (the delay, or 3000 of history, plus a block, wide enough
+                // for the old tap), carried from the line before - or from
+                // none (an arrival: the stream ran undelayed).
+                const std::uint32_t d = delays[rnd(8)];
+                std::size_t cap = std::max<std::size_t>(d, rnd(2) ? 3000u : 0u) + (std::size_t)BLOCK;
+                cap = std::max<std::size_t>(cap, (std::size_t)rec.delay + (std::size_t)BLOCK);
+                const bool none = rnd(8) == 0;
+                twLivePlan::DelayLine nrec = mkRec(d, cap);
+                RefLine nref = mkRef(d, cap);
+                twLivePlan::carryDelayLine(none ? nullptr : &rec, nrec, 64);
+                refCarry(none ? nullptr : &ref, nref, 64);
+                rec = std::move(nrec);
+                ref = std::move(nref);
+                if (rec.validFrom > 0) ++holes;
+                const int blocks = 1 + (int)rnd(12);
+                for (int k = 0; k < blocks; ++k) {
+                    const length_t n = 1 + (length_t)rnd((std::uint64_t)BLOCK);
+                    for (length_t i = 0; i < n; ++i) {
+                        a[(std::size_t)i] = rampVal(g + i);
+                        b[(std::size_t)i] = -0.5f * rampVal(3 * (g + i) + 11);
+                    }
+                    std::copy(a.begin(), a.begin() + n, ra.begin());
+                    std::copy(b.begin(), b.begin() + n, rb.begin());
+                    const bool inX = ref.fadeDone < ref.fadeLen && ref.fadeFromDelay != ref.delay;
+                    const bool inF = ref.validFrom > 0 && ref.fadeLen > 0 &&
+                                     ref.run + (std::uint64_t)n > ref.validFrom &&
+                                     ref.run < ref.validFrom + ref.fadeLen;
+                    float *io[2] = { a.data(), b.data() };
+                    float *rio[2] = { ra.data(), rb.data() };
+                    twLivePlan::runDelayLine(rec, io, CH, n);
+                    refRun(ref, rio, CH, n);
+                    for (length_t i = 0; i < n; ++i) {
+                        if (!(a[(std::size_t)i] == ra[(std::size_t)i])) ++off;
+                        if (!(b[(std::size_t)i] == rb[(std::size_t)i])) ++off;
+                    }
+                    if (inX) xfadeFrames += (std::uint64_t)n;
+                    if (inF) fadeInFrames += (std::uint64_t)n;
+                    frames += (std::uint64_t)n;
+                    g += n;
+                    ++steps;
+                    // The input history a refill would read, at this block's end.
+                    if (rnd(3) == 0) {
+                        const length_t back = 1 + (length_t)rnd(cap + 8);
+                        const length_t m = 1 + (length_t)rnd((std::uint64_t)back);
+                        std::vector<float> x0((std::size_t)m), x1((std::size_t)m),
+                                           y0((std::size_t)m), y1((std::size_t)m);
+                        float *xd[2] = { x0.data(), x1.data() }, *yd[2] = { y0.data(), y1.data() };
+                        twLiveOutputRecord &rr = rec;
+                        rr.readBack(xd, CH, back, m);
+                        refBack(ref, yd, CH, back, m);
+                        if (rr.timelineFrames() != (length_t)std::min<std::uint64_t>(ref.timeline, ref.cap)) ++backOff;
+                        for (length_t i = 0; i < m; ++i)
+                            if (!(x0[(std::size_t)i] == y0[(std::size_t)i]) ||
+                                !(x1[(std::size_t)i] == y1[(std::size_t)i])) ++backOff;
+                        ++backReads;
+                    }
+                    // A reposition that leaves the timeline.
+                    if (rnd(17) == 0) { rec.leaveTimeline(); ref.timeline = 0; ++cuts; }
+                    if (rec.held() != std::min<std::uint64_t>(ref.history, ref.cap) ||
+                        rec.timeline != ref.timeline || rec.validFrom != ref.validFrom)
+                        ++off;
+                }
+            }
+            printf("  %llu frames in %llu blocks over 160 plans: %llu off the delay line; "
+                   "%llu in a crossfade, %llu in a fade-in, %llu holes, %llu history reads "
+                   "(%llu off), %llu timeline cuts\n",
+                   (unsigned long long)frames, (unsigned long long)steps, (unsigned long long)off,
+                   (unsigned long long)xfadeFrames, (unsigned long long)fadeInFrames,
+                   (unsigned long long)holes, (unsigned long long)backReads,
+                   (unsigned long long)backOff, (unsigned long long)cuts);
+            CHECK(off == 0, "QBX-502 (R): a stream read equals the delay line sample for sample "
+                            "(crossfade and fade-in included)");
+            CHECK(backOff == 0, "QBX-502 (R): the input history read of the record equals the "
+                                "bypass line's, and offers the same timeline");
+            CHECK(xfadeFrames > 1000 && fadeInFrames > 100 && holes > 3 && backReads > 50 && cuts > 3,
+                  "QBX-502 (R): ...and the walk reached the crossfade, the fade-in, holes, "
+                  "history reads and timeline cuts");
+        }
+
+        // (T) THE TIMELINE: zeroed, the history offers nothing, frames stay held.
+        {
+            std::vector<float> st((std::size_t)CH * 2048u, 0.0f);
+            twLiveOutputRecord r;
+            r.channels = CH; r.cap = 2048; r.buf = st.data();
+            std::vector<float> x((std::size_t)BLOCK, 0.25f);
+            const float *src[2] = { x.data(), x.data() };
+            for (int k = 0; k < 4; ++k) r.write(src, CH, BLOCK);
+            const bool before = r.held() == 4u * (std::uint64_t)BLOCK && r.timelineFrames() == 4 * BLOCK;
+            r.leaveTimeline();
+            std::vector<float> d0((std::size_t)BLOCK, 9.0f), d1((std::size_t)BLOCK, 9.0f);
+            float *dst[2] = { d0.data(), d1.data() };
+            r.readBack(dst, CH, BLOCK, BLOCK);
+            bool silent = true;
+            for (length_t i = 0; i < BLOCK; ++i) if (d0[(std::size_t)i] != 0.0f || d1[(std::size_t)i] != 0.0f) silent = false;
+            const bool zeroed = r.timelineFrames() == 0 && r.held() == 4u * (std::uint64_t)BLOCK && silent;
+            r.write(src, CH, 100);
+            const bool grows = r.timelineFrames() == 100 && r.held() == 4u * (std::uint64_t)BLOCK + 100u;
+            CHECK(before && zeroed && grows,
+                  "QBX-502 (T): leaving the timeline zeroes the count; the history then offers "
+                  "nothing (silence) while the frames stay held, and grows from the cut");
+        }
+
+        // (M) THE MATERIAL DOMAIN: only [floor, frontier) is defined; the rest
+        // is missing (O6). Present, read by nobody else yet (M5).
+        {
+            std::vector<float> st(1000u, 0.0f);
+            twLiveOutputRecord r;
+            r.domain = twLiveOutputRecord::Domain::Material;
+            r.channels = 1; r.cap = 1000; r.buf = st.data();
+            r.restartAt(5000);
+            std::vector<float> x(600);
+            for (int i = 0; i < 600; ++i) x[(std::size_t)i] = rampVal(5000 + i);
+            const float *src[1] = { x.data() };
+            r.write(src, 1, 600);              // [5000, 5600)
+            std::vector<float> d(200, 9.0f);
+            float *dst[1] = { d.data() };
+            const length_t miss1 = r.readMaterial(4900, 200, dst, 1);   // 100 missing below
+            bool ok1 = miss1 == 100;
+            for (int i = 0; i < 200; ++i)
+                ok1 = ok1 && d[(std::size_t)i] == (i < 100 ? 0.0f : rampVal(4900 + i));
+            const length_t miss2 = r.readMaterial(5500, 200, dst, 1);   // 100 at the frontier
+            bool ok2 = miss2 == 100;
+            for (int i = 0; i < 200; ++i)
+                ok2 = ok2 && d[(std::size_t)i] == (i < 100 ? rampVal(5500 + i) : 0.0f);
+            for (int i = 0; i < 600; ++i) x[(std::size_t)i] = rampVal(5600 + i);
+            r.write(src, 1, 600);              // [5600, 6200): floor moves to 5200
+            const length_t miss3 = r.readMaterial(5100, 200, dst, 1);
+            bool ok3 = miss3 == 100 && r.floor == 5200 && r.held() == 1000u;
+            for (int i = 0; i < 200; ++i)
+                ok3 = ok3 && d[(std::size_t)i] == (i < 100 ? 0.0f : rampVal(5100 + i));
+            r.restartAt(9000);                 // a skip moves floor: nothing stale stays readable
+            const length_t miss4 = r.readMaterial(6000, 200, dst, 1);
+            CHECK(ok1 && ok2 && ok3 && miss4 == 200,
+                  "QBX-502 (M): a material read is defined only inside [floor, frontier); "
+                  "below the floor, at the frontier and after a skip it is missing");
+        }
+
+        // (C) CARRY BY IDENTITY. The plan before holds A and the output; the
+        // next puts a new member B FIRST, so every line's index moves. By
+        // identity A continues A's record, the output the output's, and B
+        // starts with nothing; by index B would take A's history.
+        {
+            constexpr int RATE = 48000;
+            auto mk = [&](bool withB) {
+                auto p = std::make_shared<twLivePlan>();
+                p->blockFrames = BLOCK; p->sampleRate = RATE; p->fadeFrames = 120;
+                p->transport.playing = true; p->transport.feedEnabled = true;
+                twLiveTrackPlan out; out.name = "out"; out.channels = 1; out.key = 0x5023;
+                if (withB) {
+                    twLiveTrackPlan bt; bt.name = "B"; bt.channels = 1; bt.key = 0x5022;
+                    p->tracks.push_back(std::move(bt));
+                    out.liveChildren.push_back(0);
+                }
+                twLiveTrackPlan at; at.name = "A"; at.channels = 1; at.key = 0x5021;
+                p->tracks.push_back(std::move(at));
+                out.liveChildren.push_back((int)p->tracks.size() - 1);
+                p->tracks.push_back(std::move(out));
+                p->outputTrack = (int)p->tracks.size() - 1;
+                p->computeLatency(false);
+                return p;
+            };
+            auto p1 = mk(false), p2 = mk(true);
+            const bool fin = p1->finalize() && p2->finalize(p1.get());
+            twLivePlan::DelayLine *a1 = fin ? p1->findDelayLine(0, -1) : nullptr;
+            twLivePlan::DelayLine *a2 = fin ? p2->findDelayLine(1, -1) : nullptr;
+            twLivePlan::DelayLine *b2 = fin ? p2->findDelayLine(0, -1) : nullptr;
+            twLivePlan::DelayLine *o1 = fin ? p1->findDelayLine(1, -1) : nullptr;
+            twLivePlan::DelayLine *o2 = fin ? p2->findDelayLine(2, -1) : nullptr;
+            CHECK(a1 && a2 && b2 && o1 && o2 &&
+                  twLivePlan::carrySource(p1.get(), a2->key, a2->slot) == a1 &&
+                  twLivePlan::carrySource(p1.get(), o2->key, o2->slot) == o1 &&
+                  twLivePlan::carrySource(p1.get(), b2->key, b2->slot) == nullptr,
+                  "QBX-502 (C): carrySource() finds the line of the same (key, slot)");
+            if (a1 && a2 && b2 && o1 && o2) {
+                twLiveMixRing ring;
+                ring.reset(1, (std::uint32_t)BLOCK, p2->requiredRingDepth());
+                twEngineClock clock;
+                LiveGraphPump pump(ring, clock);
+                pump.setPlan(p1);
+                std::thread th([&] {
+                    std::int64_t nf = 100000;
+                    auto play = [&](int blocks) {
+                        for (int i = 0; i < blocks; ++i) {
+                            nf += BLOCK;
+                            clock.stamp(nf - BLOCK, nf, 0);
+                            while (pump.renderOneBlock()) {}
+                            twLiveRingEntry e;
+                            while (ring.peek(e)) ring.pop();
+                        }
+                    };
+                    play(10);
+                    const std::uint64_t hA = a1->held(), hO = o1->held();
+                    const float *ringA = a1->buf;
+                    pump.setPlan(p2, /*keptReposition=*/true);
+                    play(4);
+                    const std::uint64_t since = b2->held();
+                    printf("  before: A held %llu, out %llu; after 4 blocks: A %llu, out %llu, "
+                           "B %llu, A's ring moved %d\n",
+                           (unsigned long long)hA, (unsigned long long)hO,
+                           (unsigned long long)a2->held(), (unsigned long long)o2->held(),
+                           (unsigned long long)since, (int)(a2->buf == ringA));
+                    CHECK(hA > 0 && since > 0 && a2->held() == hA + since &&
+                          o2->held() == hO + since && a2->buf == ringA && a1->held() == 0,
+                          "QBX-502 (C): an adoption carries each record by identity: A "
+                          "continues A's (its ring moved), the output the output's, and the "
+                          "new member B starts empty, though every line's index moved");
+                });
+                th.join();
             }
         }
     }
@@ -8888,11 +9250,28 @@ int main(int argc, char **argv)
             }
 
             // (3) A SEEK BACK while playing.
+            // QBX-502 (T, plan 61 M4): the seek ZEROES the records' timeline
+            // counts. Stay's alignment line holds 4 s, far more than this run
+            // wrote, so after the seek its count is exactly what was written
+            // since (the pre-roll and the blocks), while it still holds the
+            // frames from before. (Before QBX-502 a sabotage that skipped the
+            // zeroing passed every gate, inv. 24.)
+            const twLivePlan::DelayLine *stayLine = p2->findDelayLine(0, -1);
+            const std::uint64_t heldBeforeSeek = stayLine ? stayLine->held() : 0;
             pump.requestReposition();
             nf = NS + 8000;
             play(12, true);
             CHECK(report("seek"), "QBX-442 (3): after a seek the chain plays the new position's "
                                   "material from its first frame, not the old timeline's");
+            if (stayLine)
+                printf("     seek: Stay's record held %llu before, %llu after, timeline %llu\n",
+                       (unsigned long long)heldBeforeSeek, (unsigned long long)stayLine->held(),
+                       (unsigned long long)stayLine->timeline);
+            CHECK(stayLine && heldBeforeSeek > 0 && stayLine->held() < stayLine->cap &&
+                  stayLine->timeline > 0 && stayLine->timeline < stayLine->held() &&
+                  stayLine->timeline == stayLine->held() - heldBeforeSeek,
+                  "QBX-502 (T): a seek zeroes the record's timeline: it counts only the frames "
+                  "written since, while the frames before stay held");
 
             // (4) DISARM, RELEASE, A FOREIGN RENDER, RE-ARM.
             pump.setPlan(p1, true);
@@ -11809,7 +12188,7 @@ int main(int argc, char **argv)
                 pumpStep();
                 if (tail && out.handoffAt < 0 && tail->state() != twLiveTail::State::Pending) {
                     if (const twLivePlan::DelayLine *l = p2->findDelayLine(1, -1))
-                        out.depLineHandoff = (std::int64_t)l->history;
+                        out.depLineHandoff = (std::int64_t)l->held();
                     out.handoffAt = tail->startPos();
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerFirst);
@@ -11829,8 +12208,8 @@ int main(int argc, char **argv)
                     pumpStep();
                     const twLivePlan::DelayLine *dl = p3->findDelayLine(1, -1);
                     const twLivePlan::DelayLine *sl = p3->findDelayLine(0, -1);
-                    out.depLineRepublish  = dl ? (std::int64_t)dl->history : -2;
-                    out.stayLineRepublish = sl ? (std::int64_t)sl->history : -2;
+                    out.depLineRepublish  = dl ? (std::int64_t)dl->held() : -2;
+                    out.stayLineRepublish = sl ? (std::int64_t)sl->held() : -2;
                 }
                 // (4) a seek forward into the buffer's range; QBX-481: or the
                 // clock moving back (a loop wrap), or either after the release.
