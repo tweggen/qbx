@@ -930,6 +930,9 @@ static void runQbx501(tw303aEnvironment &env)
         std::function<void()> hook;            // called once, on the worker
         std::atomic<int> resetsW{ 0 }, resetsP{ 0 }, resetsT{ 0 };
         std::atomic<std::int64_t> pumpRenders{ 0 }, pumpWhileJoined{ 0 };
+        // Two renderers: a worker render after the tail rendered it.
+        std::atomic<bool> tailRendered{ false };
+        std::atomic<std::int64_t> workerAfterTail{ 0 };
         void reset() override
         {
             if (sim && sim->inWorker) ++resetsW;
@@ -948,6 +951,8 @@ static void runQbx501(tw303aEnvironment &env)
             if (out)
                 for (int c = 0; c < 2; ++c)
                     if (out[c]) for (std::uint32_t i = 0; i < n; ++i) out[c][i] *= (float)( level / 0.5 );
+            if (sim && sim->inTail) tailRendered = true;
+            if (sim && sim->inWorker && tailRendered.load()) ++workerAfterTail;
             if (sim && !sim->inWorker && !sim->inTail) {
                 ++pumpRenders;
                 if (pump && *pump && slot && (*pump)->isJobProcessorForTest(slot)) ++pumpWhileJoined;
@@ -973,6 +978,7 @@ static void runQbx501(tw303aEnvironment &env)
         bool          lostAfterHeard[3] = { false, false, false };
         bool          letGo = false;
         int           claimsAtDisarm = -1;
+        std::int64_t  workerAfterTail[3] = { 0, 0, 0 };
     };
 
     // The observer for (i): a blocking take of A's lock by the pump role.
@@ -1190,7 +1196,8 @@ static void runQbx501(tw303aEnvironment &env)
                             (void)pumpOnce();
                             disarmed = true;
                             pump.setPlan(pabD);
-                            for (int q = 0; q < 3; ++q) (void)pumpOnce();
+                            // The tail runs on past B's start meanwhile.
+                            for (int q = 0; q < 12; ++q) step();
                             o.claimsAtDisarm = (int)pump.joinClaimsForTest();
                             holdWorker = false;
                         }
@@ -1253,6 +1260,7 @@ static void runQbx501(tw303aEnvironment &env)
                     o.resetsP[b] = gens[b] ? gens[b]->resetsP.load() : -1;
                     o.resetsW[b] = gens[b] ? gens[b]->resetsW.load() : -1;
                     o.pumpWhileJoined[b] = gens[b] ? gens[b]->pumpWhileJoined.load() : -1;
+                    o.workerAfterTail[b] = gens[b] ? gens[b]->workerAfterTail.load() : -1;
                 }
                 // Heard, then lost again (a member dropped or a hole).
                 for (int b = 0; b < 3; ++b) {
@@ -1367,8 +1375,9 @@ static void runQbx501(tw303aEnvironment &env)
               "member (by member and entry); no member is cancelled");
         CHECK(o.first[0] >= 0 && !o.lostAfterHeard[0] && o.stayDark == 0 && o.resetsP[0] == 0,
               "QBX-501 (5): ...the first arrival goes on and is heard; Stay never dark");
-        CHECK(o.pumpWhileJoined[1] == 0 && o.resetsP[1] == 0,
-              "QBX-501 (5): ...and the pump never renders the departing member's processor");
+        CHECK(o.pumpWhileJoined[1] == 0 && o.resetsP[1] == 0 && o.workerAfterTail[1] == 0,
+              "QBX-501 (5): ...and the pump never renders the departing member's processor, nor "
+              "the worker once the tail has");
     }
     {
         // (8) the same disarm while B's member is still PENDING (in the
@@ -1380,6 +1389,10 @@ static void runQbx501(tw303aEnvironment &env)
         CHECK(o.claimsAtDisarm == 1,
               "QBX-501 (8): the departing track's member was still PENDING (unclaimed) through the "
               "disarm's adoption and the tail's hand-off");
+        printf("  (8) worker renders of B after the tail rendered it: %lld\n", (long long)o.workerAfterTail[1]);
+        CHECK(o.workerAfterTail[1] == 0,
+              "QBX-501 (8): NEVER TWO RENDERERS - the worker renders the departing track no more once "
+              "the tail has (a Pending member is waited for, never handed over before it ran)");
         CHECK(o.tailJoins == 1 && o.cancels == 0 && o.lateHandOvers == 0,
               "QBX-501 (8): a departing track of a PENDING member is taken by the tail from that "
               "member and played from its buffer: never handed over before the member runs");
