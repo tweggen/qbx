@@ -300,6 +300,14 @@ live mix:
 - **The metronome** is positional and is rendered at `pos - D`, so the click
   stays with the backing it counts.
 
+*(Correction 2026-12-30, QBX-502, plan 61 M4: the "real delay lines" are
+stream RECORDS now - `twLiveOutputRecord` in `twliverecord.h`, the alignment
+line as the track output's record and the D13 bypass line as the insert
+input's, each read back through a tap with the D12 crossfade and the fade-in
+after a hole, bit-identical to the delay lines they replace (playback invs.
+44-46). Since QBX-493 every keyed live track has its alignment record, at
+delay 0 too, holding 4 s, so a delay that grows reads real history.)*
+
 **Constrain** (`SOpt`, default off) sets D to 0. It roams in the RECORDING
 group (D15): a `Group::Recording` row in `sprefgroups.cpp` and the same row in
 shell inv. 81's table, in the commit that adds the key. The live path then

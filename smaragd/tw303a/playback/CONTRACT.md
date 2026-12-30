@@ -1084,7 +1084,16 @@ Invariants:
     a track left OUT of the pre-roll set after such a reposition (a parent
     whose live child is masked by a hand-back tail): every track in the set
     has fed its line at least the refill's length by its first block, and a
-    sabotage that skips the zeroing passes every gate below. Counted:
+    sabotage that skips the zeroing passes every gate below. (Correction
+    2026-12-30, QBX-502, plan 61 M4: the lines are stream RECORDS now (inv.
+    44-46) and `timeline` is the record's count of the frames it holds for
+    the timeline being rendered, zeroed by `leaveTimeline()` - on every line
+    of a track the pump renders, the alignment lines too - and carried with
+    the frames; `twLiveInputHistory` offers only those (inv. 46). The zeroing
+    is gated directly now: `playback_test` "QBX-442 (3)" asserts that after
+    the seek Stay's alignment record counts exactly the frames written since
+    while it still holds those from before, and the sabotage that skips the
+    zeroing fails it; "QBX-502 (T)" holds the record's own rule.) Counted:
     `LiveGraphPump::preRolls()`, `preRollTracks()`, `preRollFrames()`.
     The latent ARM SEAM the pre-roll exposed is fixed with it: a latent
     track's arm moves the root's path latency, so the read-ahead FLIPS where
@@ -2497,6 +2506,12 @@ Invariants:
     `mayRender()` read and aborted on any difference; the sweep (134 cells),
     `playback_test` and the live qxa cases ran on it with none, and the
     sweep matches its baseline unchanged (62 pass, 72 failing as pinned).
+    M4 (QBX-502) holds it: the alignment and bypass lines became stream
+    records (inv. 44-46) with no re-pin - the sweep's whole log is byte for
+    byte main's (134 cells, 62 pass, 72 failing as pinned, 0 shadow
+    disagreements), `playback_test`'s deterministic output is unchanged,
+    and "QBX-502 (R)" compares the record's stream read with main's delay
+    line (kept in the test as the reference) sample for sample.
 40. THE PUMP NEVER BLOCKS ON A PLUGIN RESOURCE IT DOES NOT OWN (plan 61 O8,
     the author-backed `pump-never-blocks-on-plugin`, §3.6) - HOLDS (counted
     in M1; gated from M2, QBX-500). No pump call takes a slot mutex on a
@@ -2598,6 +2613,67 @@ Invariants:
     3; (c) the carry ignores ownership (`carries_()` always true) - "QBX-500
     (1b)" fails, the sweep does not; (c) with the copy/swap judgement
     ignored too - 21 sweep cells, QBX-493 (R) and QBX-511 (NC) fail.
+44. A RECORD HAS ONE WRITER (QBX-502, plan 61 O3, M4). Rendered output that
+    is read later is a `twLiveOutputRecord` (`twliverecord.h`): a planar ring
+    of `cap` frames per channel holding the indices [floor, frontier), in one
+    of two domains - STREAM (the n-th frame the node produced) or MATERIAL
+    (the frame's material position). The alignment line is the TRACK
+    OUTPUT's record and the bypass line the INSERT INPUT's
+    (`twLivePlan::DelayLine` = a stream record and its tap,
+    `twLiveStreamTap`); the rendered-ahead buffers follow in M6, the
+    generator history as a material record in M5. A record is written only
+    by its node's owner - the party that renders the track: the pump for a
+    track `mayRender()` gives it (inv. 43), the tail or join worker for its
+    job's members - inside `twlive::renderLiveTrack()`, and read only below
+    its `frontier`: every read (`readStream()`, `readBack()`,
+    `readMaterial()`) is of an index < frontier by construction. Its ring has
+    one owner (QBX-493): a carry moves it (`CarryMode::Swap`, the pump's own
+    lines) or copies the frames (a worker's line), never shares it. A record
+    is CARRIED BY IDENTITY: the next plan's record of (key, slot) continues
+    the previous plan's (`twLivePlan::carrySource()`), never the line at the
+    same index. Gates: `playback_test` "QBX-502 (C)" (a new member put first
+    moves every line's index; by identity A continues A's record, its ring
+    moved, and B starts empty). SABOTAGED: carry by plan index - "QBX-502
+    (C)" fails, and 72 sweep cells. NOT COVERED: the one writer is the
+    owner's by the ownership rule (inv. 43) and the workers' member sets;
+    the record does not check who writes it.
+45. A WRITTEN FRAME IS NEVER OVERWRITTEN (QBX-502, plan 61 O4, M4).
+    `twLiveOutputRecord::write()` appends at `frontier` and advances it;
+    `floor` follows so that at most `cap` frames are held, and a ring
+    position is reused only once its index has left [floor, frontier). A
+    carry is not a write: the next plan's record takes the frames WITH their
+    stream indices (and the `timeline` part of them), so a stream continues
+    across an adoption at the same index. A material record never leaves a
+    stale frame readable: a skipped range is either written or moves `floor`
+    (`restartAt()`; M4b writes the shrink's skipped range, M5 moves the
+    generator history onto it). Gates: "QBX-502 (M)" (a write past `cap`
+    moves `floor`; a skip leaves nothing readable).
+46. MISSING IS NEVER INVENTED (QBX-502, plan 61 O6, M4). A MATERIAL read
+    outside [floor, frontier) reports the frames MISSING (silence, counted)
+    and defines nothing else; the caller applies A4 (silence, then a
+    fadeFrames fade-in). Nothing reads by material yet (M5). A STREAM read
+    never plays a frame of another timeline - `readBack()`, the live refill's
+    input history (`twLiveInputHistory`, plugins inv. 72), offers only the
+    record's `timeline` frames, zeroed at a reposition (inv. 24) - nor a
+    frame below `floor` (silence, then the fade-in after `validFrom`), and a
+    growing tap holds the old one until the new one has history (the D12
+    crossfade, A2, `dec11a35`; QBX-493). The stream read is exactly the
+    delay line it replaces (inv. 39). Gates: `playback_test` "QBX-502 (R)"
+    (the stream read and the history read equal main's delay line, copied
+    into the test as the reference, over a seeded walk of 160 plans: grows,
+    shrinks, 0 -> N, past the history, from no line, blocks of 1..256
+    frames, timeline cuts; 0 frames off, crossfade and fade-in reached),
+    "QBX-502 (T)", "QBX-502 (M)", "QBX-442 (3)"; QBX-493's and M10's delay
+    line cases, unchanged. SABOTAGED (each arm from its own saved bytes,
+    rebuilt, restored, rebuilt, the marker grepped): (a) read by material
+    instead of stream (`readMaterial()` at the tap, no crossfade or fade-in)
+    - "QBX-502 (R)", M10's crossfade and fade-in cases and QBX-493's grow
+    cases fail, and 23 sweep cells (the `aligngrow`/`alignshrink` cells);
+    (b) drop the fade-in below `validFrom` - "QBX-502 (R)" and M10's "a new
+    line with no history fades out, is silent, then fades in" fail; the
+    sweep and QBX-493's no-hole case do not (that case's grows stay inside
+    the history, so no fade-in runs); (d) skip the timeline's zeroing at a
+    seek - "QBX-442 (3)"'s QBX-502 check fails, nothing else.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

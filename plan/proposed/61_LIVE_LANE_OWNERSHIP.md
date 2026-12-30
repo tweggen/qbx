@@ -1393,6 +1393,33 @@ job merge.)
   combined member can give up its bound where two members would not (inv.
   29 NOT COVERED).
 
+**Corrections from the build of M4 (QBX-502, 2026-12-30).**
+
+- **A line is a record plus its tap.** `twLivePlan::DelayLine` is now a
+  `twLiveOutputRecord` (the frames, by stream index, and the ring's one
+  owner) and a `twLiveStreamTap` (the delay, the D12 crossfade, the fade-in
+  after `validFrom`): the tap is the reader's state, so a record could have
+  several readers later without moving fade state between them (§3.2 N3).
+  The record's `held()` is what `history` was; `write` is `frontier % cap`.
+  The ring pool moved to the record's header with it.
+- **A carry continues the stream at the same indices.** The struct sketch in
+  §3.2 has no rule for an adoption; as built, the next plan's record takes
+  `frontier` (and `floor` h frames below it) from the one it continues, so a
+  stream's index runs on across a plan change; a carry from nothing leaves
+  the record empty at its own frontier. The swap still moves the ring; the
+  copy writes each frame to the same index in the new ring.
+- **Arm (b) does not fail QBX-493's no-hole gate.** That case's grows stay
+  inside the 4 s history, so no fade-in runs there; the arm fails M10's
+  "a new line with no history fades out, is silent, then fades in" and
+  QBX-502 (R) instead (playback inv. 46). The zeroing of `timeline` at a
+  seek, which inv. 24 recorded as ungated, now has a direct check (QBX-442
+  (3)).
+- **Arm (a) is read through the material domain's read**, `readMaterial()`
+  at the tap's index (the missing rule only, no crossfade, no fade-in): the
+  23 `aligngrow`/`alignshrink` sweep cells and the equality test fail.
+- **No forward references to flip**: `git grep -E "until M4|\(M4\)|M4's"`
+  finds none that names this plan's M4.
+
 ---
 
 ## 9. Questions (all answered by the author, 2026-12-28)
