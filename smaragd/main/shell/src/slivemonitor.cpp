@@ -3791,6 +3791,24 @@ QString SLiveMonitor::describe() const
                  .arg( (qulonglong) bs.signalWakes ).arg( (qulonglong) bs.timeoutWakes )
                  .arg( (qulonglong) bs.livePrimes ).arg( (qulonglong) bs.livePrimeWaits )
                  .arg( (qulonglong) audio::fileInputLateBlocksForTest() );
+        // APPENDED (QBX-530): a restart gives the input back. The bridge's
+        // rewinds, the frames it served again, its primed pulls that came
+        // back short (a silent block after the first sound), the live ring's
+        // highest fill before a recent fresh pull and whether that still
+        // holds the standing margin; then the pump's restarts that dropped
+        // frames unplayed, those frames, what the input served again for
+        // them, and the frames the RT starved between such a restart and the
+        // new run's first block.
+        s += QStringLiteral( " inRewinds=%1 inReplayed=%2 inShort=%3 inFillHi=%4 inMargin=%5" )
+                 .arg( (qulonglong) bs.liveRewinds ).arg( (qulonglong) bs.liveReplayed )
+                 .arg( (qulonglong) bs.liveShortPulls ).arg( (qulonglong) bs.liveFillHi )
+                 .arg( bs.liveMarginHeld() ? 1 : 0 );
+        s += QStringLiteral( " restartReplays=%1 restartUnplayed=%2 restartReplayed=%3"
+                             " restartStarved=%4" )
+                 .arg( (qulonglong)( pump_ ? pump_->restartReplays() : 0 ) )
+                 .arg( (qulonglong)( pump_ ? pump_->restartUnplayedFrames() : 0 ) )
+                 .arg( (qulonglong)( pump_ ? pump_->restartReplayedFrames() : 0 ) )
+                 .arg( (qulonglong)( pump_ ? pump_->restartStarvedFrames() : 0 ) );
     }
     return s;
 }

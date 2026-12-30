@@ -130,6 +130,19 @@ public:
     // pull(): pump thread, no block, no allocation, no lock.
     virtual bool        isStream() const { return false; }
     virtual std::size_t discard( std::size_t frames ) { (void)frames; return 0; }
+
+    // QBX-530: A RESTART GIVES THE INPUT BACK. A STREAM is told, before the
+    // pump renders each block, which ring entry the block is (`tag`, the
+    // ring's write index + 1), so it can remember which of its frames went
+    // into which entry. When a reposition drops the queued run, the pump asks
+    // it to serve again - before anything new - every frame it delivered into
+    // an entry from `fromTag` on, less the oldest `starvedFrames` (the RT starved
+    // that long, so their time has passed), and the input stays exactly as deep, and as
+    // late, as it was. Returns the frames it will serve again. Same rules as
+    // pull(); a positional source has nothing to give back.
+    virtual void        tagBlock( std::uint64_t tag ) { (void)tag; }
+    virtual std::size_t rewind( std::uint64_t fromTag, std::uint64_t starvedFrames )
+    { (void)fromTag; (void)starvedFrames; return 0; }
 };
 
 // One member of the live closure, in render order (children before parents).

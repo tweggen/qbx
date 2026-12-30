@@ -203,6 +203,8 @@ struct twLiveStreamStats {
     std::uint32_t fluxHandoffs = 0;
     std::uint32_t framesSummed = 0;
     std::uint32_t framesSilent = 0;  // gap + starvation frames
+    // APPENDED (QBX-530): the starvation frames alone (the ring ran empty).
+    std::uint32_t framesStarved = 0;
     // QBX-522: the block frame at which a ring span was first summed (a
     // whole entry, or a split entry's span); kNone when nothing was.
     static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
@@ -456,9 +458,33 @@ public:
     // its next call, which is what stops an abandoned timeline from filling the
     // ring and starving the producer forever.
     void setRun( std::uint64_t runId )
-    { run_.store( runId, std::memory_order_release ); }
+    { std::uint64_t first = 0; (void)setRunCounting( runId, first ); }
     std::uint64_t currentRun() const
     { return run_.load( std::memory_order_acquire ); }
+
+    // QBX-530: setRun(), and HOW MUCH OF WHAT IS QUEUED THE RT WILL NEVER PLAY:
+    // the frames of the entries committed (since the last count) that the
+    // consumer has not CLAIMED - claimHead(), which it calls before it plays an
+    // entry or drops one it has moved past. The run and the claim count are
+    // one atomic word, so an entry is either claimed under the old run (and
+    // played) or refused under the new one (and counted here); never both,
+    // never neither. `firstUnplayed` is the write index (writeIndex()) of the
+    // first entry counted. Producer thread.
+    std::uint64_t setRunCounting( std::uint64_t runId, std::uint64_t &firstUnplayed );
+    // The write index of the entry the next commit() publishes (producer).
+    std::uint64_t writeIndex() const { return head_.load( std::memory_order_relaxed ); }
+    // Consumer: claim the head entry (run `entryRun`) for playing, or for a
+    // drop the RT has moved past. False when its run is no longer current
+    // (an abandoned entry: drop it, it was counted).
+    bool claimHead( std::uint64_t entryRun );
+    // Frames the RT starved (the ring ran empty), cumulative (QBX-530).
+    std::uint64_t starvedFrames() const
+    { return starvedFrames_.load( std::memory_order_acquire ); }
+    // Physical slots: QBX-530 keeps room for an abandoned run beside a full
+    // new one (twice over, for a second restart before the RT has dropped
+    // the first), so a restart never waits for the RT to drop a full ring -
+    // which starved the RT for a block. depth() still bounds the current run.
+    std::uint32_t capacity() const { return cap_; }
 
     // --- consumer (the RT callback, through twlive::mixStream) -------------
 
@@ -466,8 +492,10 @@ public:
     bool peek( twLiveRingEntry &out ) const;
     void pop();
 
-    // How many entries are readable right now. The pacing gate asserts on it
-    // (a pump that keeps its lead cannot exceed ceil(lead/block) + 1).
+    // How many entries OF THE CURRENT RUN are readable right now (QBX-530: an
+    // abandoned run's entries, which share the ring until the consumer drops
+    // them, are not counted). The pacing gate asserts on it (a pump that keeps
+    // its lead cannot exceed ceil(lead/block) + 1).
     std::uint32_t pending() const;
 
     // --- counters (both sides; relaxed) ------------------------------------
@@ -526,10 +554,21 @@ private:
     std::uint32_t      channels_ = 0;
     std::uint32_t      frames_   = 0;
     std::uint32_t      depth_    = 0;
+    std::uint32_t      cap_      = 0;   // QBX-530: physical slots (kCapacityFactor * depth_)
+public:
+    static constexpr std::uint32_t kCapacityFactor = 3;
+private:
 
     std::atomic<std::uint64_t> run_{ 0 };    // producer's current run
     std::atomic<std::uint64_t> head_{ 0 };   // entries written (producer)
     std::atomic<std::uint64_t> tail_{ 0 };   // entries read (consumer)
+    // QBX-530: (run & 0xffffffff) << 32 | (claimed entries & 0xffffffff).
+    std::atomic<std::uint64_t> claim_{ 0 };
+    // QBX-530: the write index at the last setRun() (the first entry of the
+    // current run), read by pending(); and where the last count ended.
+    std::atomic<std::uint64_t> runStart_{ 0 };
+    std::uint64_t              counted_ = 0;   // producer only
+    std::atomic<std::uint64_t> starvedFrames_{ 0 };
 
     std::atomic<std::uint64_t> cutEpoch_{ 0 };      // QBX-437, see setDisarmCut
     std::atomic<std::uint64_t> cutBeforeGen_{ 0 };

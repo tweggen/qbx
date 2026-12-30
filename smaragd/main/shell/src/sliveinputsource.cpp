@@ -36,7 +36,7 @@ std::size_t SLiveInputFanout::pull( std::uint64_t &seen, std::size_t frames )
         // allocation-free answer.
         const std::size_t cap = scratch_.size() / devChannels_;
         const std::size_t want = std::min( frames, cap );
-        got_ = bridge_ ? bridge_->pullLive( planes_.data(), devChannels_, want ) : 0;
+        got_ = bridge_ ? bridge_->pullLive( planes_.data(), devChannels_, want, 0, tag_ ) : 0;
         ++serial_;
         pops_.fetch_add( 1, std::memory_order_relaxed );
         framesPopped_.fetch_add( got_, std::memory_order_relaxed );
@@ -53,6 +53,17 @@ std::size_t SLiveInputFanout::discard( std::uint64_t &seen, std::size_t frames )
     }
     seen = discardSerial_;
     return std::min( frames, discarded_ );
+}
+
+std::size_t SLiveInputFanout::rewind( std::uint64_t &seen, std::uint64_t fromTag,
+                                     std::uint64_t starved )
+{
+    if( seen == rewindSerial_ ) {
+        rewound_ = bridge_ ? bridge_->rewindLive( fromTag, starved ) : 0;
+        ++rewindSerial_;
+    }
+    seen = rewindSerial_;
+    return rewound_;
 }
 
 // --- one armed track's view of it -------------------------------------------
@@ -109,6 +120,11 @@ std::size_t SLiveAudioInputSource::pull( float *const *out, std::size_t channels
 std::size_t SLiveAudioInputSource::discard( std::size_t frames )
 {
     return fanout_ ? fanout_->discard( discardSeen_, frames ) : 0;
+}
+
+std::size_t SLiveAudioInputSource::rewind( std::uint64_t fromTag, std::uint64_t starvedFrames )
+{
+    return fanout_ ? fanout_->rewind( rewindSeen_, fromTag, starvedFrames ) : 0;
 }
 
 double SLiveAudioInputSource::takePeak()

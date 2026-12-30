@@ -50,7 +50,10 @@ struct CaptureBridge::WavSinkState {
     bool ok = true;
 };
 
-CaptureBridge::CaptureBridge() {}
+CaptureBridge::CaptureBridge()
+{
+    for( auto &f : fillWin_ ) f.store( 0, std::memory_order_relaxed );   // QBX-530
+}
 
 CaptureBridge::~CaptureBridge()
 {
@@ -149,6 +152,16 @@ bool CaptureBridge::start( const CaptureBridgeParams &params )
     liveRing_->reset( inputChannels_,
                       params.liveRingFrames ? params.liveRingFrames : 16384 );
     liveScratch_.assign( (std::size_t) 8192 * inputChannels_, 0.0f );
+    // QBX-530: the replay log, as deep as the live ring (a restart never
+    // drops more than the pump's ring holds, which is far less).
+    replayCap_ = params.liveRingFrames ? params.liveRingFrames : 16384;
+    replayLog_.assign( replayCap_ * (std::size_t)( inputChannels_ ? inputChannels_ : 1 ), 0.0f );
+    logWritten_ = logCursor_ = 0;
+    recN_ = recFirst_ = 0;
+    liveRewinds_ = liveReplayed_ = liveShortPulls_ = 0;
+    for( auto &f : fillWin_ ) f.store( 0, std::memory_order_relaxed );
+    fillNext_ = 0;
+    lastPull_ = lastGuard_ = 0;
 
     // --- the files -------------------------------------------------------
     if( !params.wavSinks.empty() ) {
@@ -582,8 +595,44 @@ std::size_t liveGateTake( std::size_t available, std::size_t frames,
     return std::min( available, frames );
 }
 
+void CaptureBridge::deinterleaveOut_( float *const *out, std::size_t channels,
+                                     const float *src, std::size_t ringCh,
+                                     std::size_t frames, std::size_t outOffset ) const
+{
+    for( std::size_t c = 0; c < channels; ++c ) {
+        if( !out[ c ] ) continue;
+        // Same clamp the wide-page rule uses: a caller asking for more
+        // channels than the device has gets the last one it does have.
+        const std::size_t sc = ( c < ringCh ) ? c : ( ringCh ? ringCh - 1 : 0 );
+        const float *p = src + sc;
+        float *d = out[ c ] + outOffset;
+        for( std::size_t i = 0; i < frames; ++i ) {
+            d[ i ] = *p;
+            p += ringCh;
+        }
+    }
+}
+
+std::uint64_t liveRewindTarget( const LiveReplayRecord *records, std::size_t n,
+                                std::uint64_t fromTag, std::uint64_t starved,
+                                std::uint64_t cursor, std::uint64_t oldest )
+{
+    std::uint64_t target = cursor;
+    if( fromTag != 0 )
+        for( std::size_t i = n; i > 0; --i ) {
+            const LiveReplayRecord &r = records[ i - 1 ];
+            if( r.tag == 0 || r.tag < fromTag ) break;
+            if( r.start < target ) target = r.start;
+        }
+    const std::uint64_t replay = liveRestartReplayFrames( cursor - target, starved );
+    target = cursor - replay;
+    if( target < oldest ) target = std::min( oldest, cursor );
+    return target;
+}
+
 std::size_t CaptureBridge::pullLive( float *const *out, std::size_t channels,
-                                     std::size_t frames, offset_t /*pos*/ )
+                                     std::size_t frames, offset_t /*pos*/,
+                                     std::uint64_t tag )
 {
     if( !liveRing_ || !out || frames == 0 ) return 0;
 
@@ -591,31 +640,102 @@ std::size_t CaptureBridge::pullLive( float *const *out, std::size_t channels,
     const std::size_t cap    = liveScratch_.size() / ( ringCh ? ringCh : 1 );
     if( frames > cap ) frames = cap;
 
-    // QBX-529: the standing margin (liveGateTake()).
-    const std::size_t guard = liveGuardFrames_ < 0 ? frames : (std::size_t) liveGuardFrames_;
-    const bool wasPrimed = livePrimed_;
-    const std::size_t take = liveGateTake( liveRing_->availableFrames(), frames, guard,
-                                           livePrimed_ );
-    if( livePrimed_ && !wasPrimed ) livePrimes_.fetch_add( 1, std::memory_order_relaxed );
-    if( take == 0 ) {
-        if( !livePrimed_ ) livePrimeWaits_.fetch_add( 1, std::memory_order_relaxed );
-        return 0;
-    }
-    const std::size_t got = liveRing_->pop( liveScratch_.data(), take );
-    if( got == 0 ) return 0;
+    const std::uint64_t start = logCursor_;
+    std::size_t served = 0;
 
-    for( std::size_t c = 0; c < channels; ++c ) {
-        if( !out[ c ] ) continue;
-        // Same clamp the wide-page rule uses: a caller asking for more
-        // channels than the device has gets the last one it does have.
-        const std::size_t src = ( c < ringCh ) ? c : ( ringCh ? ringCh - 1 : 0 );
-        const float *p = liveScratch_.data() + src;
-        for( std::size_t i = 0; i < got; ++i ) {
-            out[ c ][ i ] = *p;
-            p += ringCh;
+    // QBX-530: what a restart asked back comes first (rewindLive()): the
+    // frames that went into the dropped entries, in their order, before
+    // anything the device has delivered since.
+    if( logCursor_ < logWritten_ && replayCap_ > 0 ) {
+        std::size_t r = (std::size_t) std::min<std::uint64_t>( frames, logWritten_ - logCursor_ );
+        while( r > 0 ) {
+            const std::size_t at  = (std::size_t)( logCursor_ % replayCap_ );
+            const std::size_t run = std::min( r, replayCap_ - at );
+            deinterleaveOut_( out, channels, replayLog_.data() + at * ringCh, ringCh, run, served );
+            served     += run;
+            logCursor_ += run;
+            r          -= run;
         }
+        liveReplayed_.fetch_add( served, std::memory_order_relaxed );
     }
-    return got;
+
+    if( served < frames ) {
+        const std::size_t want = frames - served;
+        // QBX-529: the standing margin (liveGateTake()).
+        const std::size_t guard = liveGuardFrames_ < 0 ? want : (std::size_t) liveGuardFrames_;
+        const std::size_t avail = liveRing_->availableFrames();
+        const bool wasPrimed = livePrimed_;
+        const std::size_t take = liveGateTake( avail, want, guard, livePrimed_ );
+        if( livePrimed_ && !wasPrimed ) livePrimes_.fetch_add( 1, std::memory_order_relaxed );
+        if( livePrimed_ ) {
+            fillWin_[ fillNext_ ].store( (std::uint32_t) std::min<std::size_t>( avail, 0xffffffffu ),
+                                         std::memory_order_relaxed );
+            fillNext_ = ( fillNext_ + 1 ) % kFillWindow;
+            lastPull_.store( (std::uint32_t) want, std::memory_order_relaxed );
+            lastGuard_.store( (std::uint32_t) guard, std::memory_order_relaxed );
+        }
+        if( take == 0 ) {
+            if( !livePrimed_ ) livePrimeWaits_.fetch_add( 1, std::memory_order_relaxed );
+        } else {
+            const std::size_t got = liveRing_->pop( liveScratch_.data(), take );
+            if( got > 0 ) {
+                deinterleaveOut_( out, channels, liveScratch_.data(), ringCh, got, served );
+                // ...and into the log, so a later restart can give it back.
+                if( replayCap_ > 0 ) {
+                    std::size_t left = got, off = 0;
+                    while( left > 0 ) {
+                        const std::size_t at  = (std::size_t)( logWritten_ % replayCap_ );
+                        const std::size_t run = std::min( left, replayCap_ - at );
+                        std::copy( liveScratch_.data() + off * ringCh,
+                                   liveScratch_.data() + ( off + run ) * ringCh,
+                                   replayLog_.data() + at * ringCh );
+                        logWritten_ += run;
+                        off         += run;
+                        left        -= run;
+                    }
+                }
+                logCursor_ = logWritten_;
+                served    += got;
+            }
+        }
+        // An empty or partial pull once the stream sounds: a silent block.
+        if( wasPrimed && served < frames )
+            liveShortPulls_.fetch_add( 1, std::memory_order_relaxed );
+    }
+
+    if( served > 0 && tag != 0 ) {
+        // The record of this pull: which entry it went into, what it served.
+        if( recN_ == kReplayRecords ) { recFirst_ = ( recFirst_ + 1 ) % kReplayRecords; --recN_; }
+        LiveReplayRecord &rec = records_[ ( recFirst_ + recN_ ) % kReplayRecords ];
+        rec.tag    = tag;
+        rec.start  = start;
+        rec.frames = served;
+        ++recN_;
+    }
+    return served;
+}
+
+std::size_t CaptureBridge::rewindLive( std::uint64_t fromTag, std::uint64_t starvedFrames )
+{
+    if( !liveRing_ || replayCap_ == 0 ) return 0;
+    // The records in order, oldest first, for the pure function.
+    LiveReplayRecord ordered[ kReplayRecords ];
+    for( std::size_t i = 0; i < recN_; ++i )
+        ordered[ i ] = records_[ ( recFirst_ + i ) % kReplayRecords ];
+    const std::uint64_t oldest = logWritten_ > replayCap_ ? logWritten_ - replayCap_ : 0;
+    const std::uint64_t target = liveRewindTarget( ordered, recN_, fromTag, starvedFrames,
+                                                   logCursor_, oldest );
+    // The records of the dropped entries are superseded: what is served
+    // again is recorded again, under the entries it now goes into.
+    while( recN_ > 0 ) {
+        const LiveReplayRecord &r = records_[ ( recFirst_ + recN_ - 1 ) % kReplayRecords ];
+        if( r.tag == 0 || r.tag < fromTag ) break;
+        --recN_;
+    }
+    const std::size_t again = (std::size_t)( logCursor_ - target );
+    logCursor_ = target;
+    liveRewinds_.fetch_add( 1, std::memory_order_relaxed );
+    return again;
 }
 
 std::size_t CaptureBridge::discardLive( std::size_t frames )
@@ -625,6 +745,12 @@ std::size_t CaptureBridge::discardLive( std::size_t frames )
     const std::size_t cap    = liveScratch_.size() / ( ringCh ? ringCh : 1 );
     if( cap == 0 ) return 0;
     std::size_t dropped = 0;
+    // QBX-530: a replay being served is the OLDEST input there is.
+    if( logCursor_ < logWritten_ ) {
+        const std::uint64_t r = std::min<std::uint64_t>( frames, logWritten_ - logCursor_ );
+        logCursor_ += r;
+        dropped    += (std::size_t) r;
+    }
     while( dropped < frames ) {
         const std::size_t want = std::min( frames - dropped, cap );
         const std::size_t got  = liveRing_->pop( liveScratch_.data(), want );
@@ -639,6 +765,8 @@ void CaptureBridge::clearLive()
 {
     if( liveRing_ ) liveRing_->clear();
     livePrimed_ = false;   // QBX-529: the margin is built again from empty
+    logCursor_  = logWritten_;   // QBX-530: nothing to give back across a clear
+    recN_       = 0;
 }
 
 CaptureBridgeStats CaptureBridge::stats() const
@@ -658,6 +786,13 @@ CaptureBridgeStats CaptureBridge::stats() const
     s.timeoutWakes   = timeoutWakes_.load( std::memory_order_relaxed );
     s.livePrimeWaits = livePrimeWaits_.load( std::memory_order_relaxed );
     s.livePrimes     = livePrimes_.load( std::memory_order_relaxed );
+    s.liveRewinds    = liveRewinds_.load( std::memory_order_relaxed );     // QBX-530
+    s.liveReplayed   = liveReplayed_.load( std::memory_order_relaxed );
+    s.liveShortPulls = liveShortPulls_.load( std::memory_order_relaxed );
+    for( const auto &f : fillWin_ )
+        s.liveFillHi = std::max<std::uint64_t>( s.liveFillHi, f.load( std::memory_order_relaxed ) );
+    s.liveLastPull   = lastPull_.load( std::memory_order_relaxed );
+    s.liveLastGuard  = lastGuard_.load( std::memory_order_relaxed );
     {
         std::lock_guard<std::mutex> lk( m_ );
         s.pageDrops = source_ ? source_->droppedFrames() : 0;

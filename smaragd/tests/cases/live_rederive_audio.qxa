@@ -56,6 +56,18 @@
     <assert-audio-energy filename="rederive_audio_a.wav" channel="0"
                          startFrame="72000" frameCount="19200"
                          minRms="0.021939" maxRms="0.024249"/>
+    <!-- QBX-530: the reparent restarts the pump's run while stopped, which
+         drops the four blocks it had queued. The input they carried is given
+         back (restartReplays counts that the restart happened), the new run
+         is written beside the abandoned one so the RT never starves
+         (restartStarved=0), no pull after the first sound comes back short
+         (inShort=0), the live ring still holds its standing margin before a
+         pull (inMargin=1), and no block of the capture is silent. -->
+    <assert-input-meter trackPath="0,0" contains=" restartReplays=0 " expectReject="true"/>
+    <assert-input-meter trackPath="0,0" contains=" restartStarved=0"/>
+    <assert-input-meter trackPath="0,0" contains=" inShort=0 "/>
+    <assert-input-meter trackPath="0,0" contains=" inMargin=1 "/>
+    <assert-audio-holes filename="rederive_audio_a.wav" channel="0" maxHoles="0"/>
     <close-project/>
 
     <!-- ............................. B. a05: the armed track removed, then

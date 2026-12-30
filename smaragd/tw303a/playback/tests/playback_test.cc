@@ -3821,7 +3821,11 @@ int main(int argc, char **argv)
         const int      rate  = (int)env.getSRate();
         const length_t BLOCK = 1024;
         const std::uint32_t DEPTH = 4;
-        const int      WAKES = 6;   // wakes the RT leaves the ring full for
+        // QBX-530: an edge no longer waits for the RT to drop the abandoned
+        // run - the new run is written beside it, up to the depth, and only
+        // then is the ring full. So the first DEPTH wakes of an edge render
+        // and the rest meet the full ring.
+        const int      WAKES = (int)DEPTH + 6;   // wakes the RT leaves the ring undrained for
 
         twPluginDescriptor desc;
         desc.format = "clap";
@@ -3902,18 +3906,26 @@ int main(int argc, char **argv)
             stopRepos   = pump.repositions();
         });
         th.join();
-        printf("     stopped fill %d; play edge: %llu reposition(s), %llu full-ring "
-               "wake(s), renders after drain %d; stop edge: %llu reposition(s), %llu "
+        printf("     stopped fill %d; play edge: fill %d, %llu reposition(s), %llu full-ring "
+               "wake(s), renders after drain %d; stop edge: fill %d, %llu reposition(s), %llu "
                "full-ring wake(s), renders after drain %d\n",
-               stoppedFill, (unsigned long long)playRepos, (unsigned long long)playFull,
-               (int)playRenders, (unsigned long long)stopRepos,
+               stoppedFill, playFill, (unsigned long long)playRepos, (unsigned long long)playFull,
+               (int)playRenders, stopFill, (unsigned long long)stopRepos,
                (unsigned long long)stopFull, (int)stopRenders);
 
         CHECK(stoppedFill == (int)DEPTH,
               "QBX-519: the stopped pump fills the ring (the precondition)");
-        CHECK(playFill == 0 && stopFill == 0 &&
-              playFull >= (std::uint64_t)WAKES && stopFull >= (std::uint64_t)WAKES,
-              "QBX-519: ...and every wake at each edge met the ring FULL "
+        // (The play edge renders the one block its standing clock lets it -
+        // the block it rendered after the drain before QBX-530; the stop
+        // edge, unpaced, fills the depth.)
+        CHECK(playFill == 1 && stopFill == (int)DEPTH,
+              "QBX-530: each edge writes its new run BESIDE the abandoned one "
+              "without waiting for the RT to drop it (no starve at a full-ring restart)");
+        // The play edge's new run is bounded by its pace (a lead as deep as
+        // the ring, the clock standing), the stop edge's by the ring: there
+        // the full-ring path is still reached, wake after wake.
+        CHECK(stopFull >= (std::uint64_t)( WAKES - (int)DEPTH ),
+              "QBX-519: ...and every later wake at the stop edge met the ring FULL "
               "(the test reaches the path)");
         CHECK(playRepos == 1,
               "QBX-519: the PLAY edge met with a full ring is EXACTLY ONE "
@@ -3921,8 +3933,66 @@ int main(int argc, char **argv)
         CHECK(stopRepos == 1,
               "QBX-519: the STOP edge met with a full ring is EXACTLY ONE "
               "reposition (live_heavy_arm_chase's runner failure)");
-        CHECK(playRenders && stopRenders,
+        CHECK(stopRenders,
               "QBX-519: ...and the pump renders once the RT drains the ring");
+    }
+
+    // --- QBX-530: a restart counts what the RT will never play -------------
+    // The ring's half of "a restart gives the input back": setRunCounting()
+    // returns exactly the frames of the entries the consumer has not claimed,
+    // the consumer refuses an old-run entry after the bump (claimHead()), a
+    // second bump with nothing new counts nothing, the new run is written
+    // beside a full abandoned one, and a starve is counted in frames.
+    {
+        printf("\n=== QBX-530: the restart's count, the claim, the room beside ===\n");
+        const std::uint32_t F = 64, DEPTH = 4;
+        twLiveMixRing r;
+        r.reset(1, F, DEPTH);
+        auto put = [&](std::int64_t pos) {
+            float *w = r.beginWrite();
+            if (!w) return false;
+            for (std::uint32_t k = 0; k < F; ++k) w[k] = 0.25f;
+            r.commit(pos, F, 0, 0, false, 1, 0);
+            return true;
+        };
+        for (std::uint32_t i = 0; i < DEPTH; ++i) put((std::int64_t)i * F);
+        CHECK(r.beginWrite() == nullptr, "QBX-530: the run is bounded by the depth");
+        // The RT plays one entry (stopped: sequential).
+        std::vector<float> out(F, 0.0f);
+        float *outs[1] = { out.data() };
+        twLiveMixGate gs; gs.haveRoot = false;
+        twLiveMixReader rd;
+        twLiveMixState  fs;
+        twLiveStreamStats st;
+        twlive::mixStream(outs, 1, F, 0, gs, r, rd, fs, st);
+        CHECK(st.framesSummed == F, "QBX-530: (precondition) one entry played");
+        std::uint64_t first = 0;
+        const std::uint64_t unplayed = r.setRunCounting(r.currentRun() + 1, first);
+        CHECK(unplayed == 3u * F && first == 1,
+              "QBX-530: the restart counts the three entries the RT never claimed");
+        std::uint64_t first2 = 0;
+        CHECK(r.setRunCounting(r.currentRun() + 1, first2) == 0,
+              "QBX-530: a second restart with nothing new counts nothing (no double replay)");
+        twLiveRingEntry e;
+        CHECK(r.peek(e) && !r.claimHead(e.runId),
+              "QBX-530: an entry of the old run is refused after the bump");
+        CHECK(r.pending() == 0, "QBX-530: pending() counts the current run only");
+        int wrote = 0;
+        for (std::uint32_t i = 0; i < DEPTH + 2; ++i) if (put(1000 + (std::int64_t)i * F)) ++wrote;
+        CHECK(wrote == (int)DEPTH,
+              "QBX-530: the new run is written BESIDE the abandoned one, up to the depth");
+        st = twLiveStreamStats{};
+        twlive::mixStream(outs, 1, F, 0, gs, r, rd, fs, st);
+        CHECK(st.dropped == 3 && st.framesSummed == F && st.starved == 0,
+              "QBX-530: the RT drops the abandoned run and plays the new one at once (no starve)");
+        std::uint64_t f3 = 0;
+        CHECK(r.setRunCounting(r.currentRun() + 1, f3) == 3u * F,
+              "QBX-530: a restart counts the new run's unplayed entries (one was played)");
+        const std::uint64_t s0 = r.starvedFrames();
+        st = twLiveStreamStats{};
+        twlive::mixStream(outs, 1, F, 0, gs, r, rd, fs, st);   // all abandoned: starve
+        CHECK(st.starved == 1 && r.starvedFrames() - s0 == F,
+              "QBX-530: a starve is counted in frames");
     }
 
     // --- AC2 (stopped): the feed gate, the live source, the automation hold ---

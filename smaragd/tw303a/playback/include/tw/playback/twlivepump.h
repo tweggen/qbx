@@ -202,6 +202,19 @@ public:
     // speaker's stall count" still means what it says.
     std::uint64_t catchUpResyncFrames() const
     { return catchUpResyncFrames_.load( std::memory_order_relaxed ); }
+    // QBX-530: restarts that dropped a run with frames the RT never played,
+    // those frames, the input the stream sources served again for them, and
+    // the frames the RT starved between such a restart and the new run's
+    // first block (left out of the replay; 0 is the rule since the ring keeps
+    // room for an abandoned run beside a full new one).
+    std::uint64_t restartReplays() const
+    { return restartReplays_.load( std::memory_order_relaxed ); }
+    std::uint64_t restartUnplayedFrames() const
+    { return restartUnplayedFrames_.load( std::memory_order_relaxed ); }
+    std::uint64_t restartReplayedFrames() const
+    { return restartReplayedFrames_.load( std::memory_order_relaxed ); }
+    std::uint64_t restartStarvedFrames() const
+    { return restartStarvedFrames_.load( std::memory_order_relaxed ); }
     // TEST SEAM (QBX-323): make the pump LATE by at least `frames`. The next
     // playing call that has a position stops rendering until the clock's next
     // frame has passed the pump's own position by `frames`, then carries on -
@@ -827,6 +840,11 @@ private:
     // (QBX-323). Paid together with resyncDebt_, after it; re-anchored at
     // start() like it.
     std::uint64_t     catchUpDebt_ = 0;
+    // QBX-530: a restart's replay, owed to the next rendered block: the tag of
+    // the first entry dropped unplayed, and the RT's starve count then.
+    bool              replayOwed_       = false;
+    std::uint64_t     replayFromTag_    = 0;
+    std::uint64_t     replayStarveBase_ = 0;
     // forceLateForTest(): the request, and the clock frame the pump idles
     // until once it has been taken up (< 0 == not holding). Pump thread only.
     std::atomic<std::int64_t> lateReqForTest_{ 0 };
@@ -865,6 +883,10 @@ private:
     std::atomic<std::uint64_t> resyncFrames_{ 0 };
     std::atomic<std::uint64_t> resyncs_{ 0 };
     std::atomic<std::uint64_t> catchUpResyncFrames_{ 0 };
+    std::atomic<std::uint64_t> restartReplays_{ 0 };          // QBX-530
+    std::atomic<std::uint64_t> restartUnplayedFrames_{ 0 };
+    std::atomic<std::uint64_t> restartReplayedFrames_{ 0 };
+    std::atomic<std::uint64_t> restartStarvedFrames_{ 0 };
     std::atomic<std::uint64_t> forcedLateCatchUpFrames_{ 0 };
     std::atomic<std::uint64_t> tornReads_{ 0 };
     std::atomic<std::uint64_t> tailHandoffs_{ 0 };   // QBX-454
