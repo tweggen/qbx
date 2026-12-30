@@ -681,6 +681,31 @@ Invariants:
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition
     creates, where the ring is full of the run being abandoned.
+    AMENDED BY QBX-530 (2026-12-30) — A RESTART NEITHER STARVES THE RT NOR
+    LOSES THE INPUT. The ring keeps `kCapacityFactor` (3) x depth physical
+    slots; `depth()` still bounds the CURRENT run (`pending()` counts it
+    alone), so the new run is written beside the abandoned one at once.
+    Before, the pump could write nothing until the RT's next callback had
+    dropped the abandoned entries, and that callback found nothing: a block
+    of the whole lane at 0 at every stopped restart (traced in
+    live_rederive_audio: drops 4, starved 1, every run). And the run's
+    monitored input is given back: the run and the consumer's claim count
+    are one atomic word, so `setRunCounting()` returns exactly the frames
+    the RT will never play (the consumer claims an entry before it plays it
+    or drops it as passed - `claimHead()`); the pump asks each stream source
+    at the new run's first block to serve again what it delivered into
+    those entries (each block is tagged with its ring entry,
+    `tagBlock()`), less the frames the RT starved through since
+    (`audio::liveRestartReplayFrames()`), and the bridge serves them before
+    anything new (`CaptureBridge::rewindLive()`). The input keeps its
+    depth: monitoring latency and the standing margin (QBX-529) unchanged
+    across the restart (the author's rule, QBX-530). Counted in
+    `restartReplays/restartUnplayed/restartReplayed/restartStarved` and the
+    bridge's `inRewinds/inReplayed/inShort/inMargin`; gated by playback_test
+    (QBX-530 and the amended QBX-519 block), record_bridge_test (h) and
+    live_rederive_audio section A. A partly played entry counts as played:
+    the rest of it, dropped at a restart, is not given back (an entry
+    longer than the RT's callback only).
     AMENDED BY QBX-214 — A SMALL FALL-BEHIND IS A CATCH-UP. While playing, with
     no request and no play-state change, `0 < nextFrame - nextPos <=
     twPluginSlotProcessor::kLiveCatchUpMaxFrames` (4096) moves the position to
