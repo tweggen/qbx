@@ -1291,11 +1291,14 @@ Invariants:
       already Complete, and the worker HOLDS it exactly as inv. 36 (b) holds a
       re-chased generator - rendered alone, its run continued at material +
       new lag, substituted into its chain (`twLiveRenderState::subst`), the
-      difference played again from a 1 s history of its own output
-      (`twLiveRenderState::taps`, written by material position from its
-      first block on), crossfaded over fadeFrames at the seam; material it
-      never rendered is silence and a fadeFrames fade-in (the QBX-490
-      decision); a shrink is the catch-up. It is chased once, by the job. An
+      difference played again from its history - since QBX-504 (plan 61 M5)
+      the generator's OWN-OUTPUT RECORD, a material record of at least
+      `twLiveJoin::kHistorySeconds` (invs. 44-46; inv. 36 (b)) - written by
+      material position from its first block on (`twLiveRenderState::taps`),
+      crossfaded over fadeFrames at the seam; material outside the record's
+      [floor, frontier) - never rendered, or no longer held - is missing:
+      silence and a fadeFrames fade-in (the QBX-490 decision); a shrink is
+      the catch-up. It is chased once, by the job. An
       arriving EFFECT's lag change is taken as it is: the worker renders the
       job plan's lag until the hand-back, where the slot's continuity rule
       decides. (b) A LIVE CHILD the new plan adds under a job track (a member
@@ -2273,8 +2276,20 @@ Invariants:
       and a generator cannot render backwards. A second chase is what main
       did (cancel, then the pump or the tail chased it again). Instead the
       worker keeps each re-chased generator's output in a HISTORY indexed by
-      material position (`twLiveJoin::kHistorySeconds`, 1 s, and never less
-      than the job's buffer). At the block where the worker takes the grown
+      material position: since QBX-504 (plan 61 M5) the generator's
+      OWN-OUTPUT RECORD (`twLiveOutputRecord`, MATERIAL domain, invs. 44-46;
+      `twLiveJoin::historyForTest()`), holding at least
+      `twLiveJoin::kHistorySeconds` of material and never less than the
+      job's buffer. Its `frontier` is the material the generator's run has
+      reached (the slot's continuity: each render continues there and
+      appends what it rendered, O4); its `floor` the first material held -
+      the run's start (its chase, a shrink beyond the catch-up's test, an
+      arriving generator's new run: `restartAt()`), or `frontier - cap` once
+      the run is longer than the ring. The join worker is its one writer
+      (O3), inside the member's step; it is read only by material
+      (`readMaterial()`, O6). The seam assembly - the fade-in after missing
+      material, the crossfade from the old run, the lag rendered last -
+      stays with the job (plan 61 N3). At the block where the worker takes the grown
       lag the generator HOLDS its run: the job plays the difference AGAIN
       from the history, crossfaded over the plan's `fadeFrames` from the old
       run's continuation (which the worker renders on for that crossfade),
@@ -2283,8 +2298,8 @@ Invariants:
       rendered (before its chase, or older than the history) is SILENCE,
       and the first frames after it fade in from there
       (`twLiveJoin::missingFrames()`). The job completes only once every held
-      generator renders IN STEP again (its material at the frontier is the
-      frontier minus its lag, no seam in progress): whoever renders it from
+      generator renders IN STEP again (its material at the job's frontier
+      is that frontier minus its lag, no seam in progress): whoever renders it from
       the frontier (the pump, or the tail after a hand-over) continues its
       run, so neither re-chases it (a consumer's render that saw the
       material jump back would reset it). Until then a worker more than
@@ -2332,6 +2347,27 @@ Invariants:
     grow (4800), silent only there. (R): one drop, the arriving track one
     run. And (C2): mode (C) with a crossfade three blocks long, so inv. 33's
     fade-in owed at the hand-off spans blocks: the step A9 left unseen.
+    "QBX-504" (plan 61 M5) reads the history's record itself: (F) a
+    material record whose floor is the chase's material and whose frontier
+    is the material the run reached; a read one frame below the floor and
+    one at the frontier are MISSING, the frames between are the real
+    material (a reference render); past the ring the floor trails the
+    frontier by exactly the capacity (>= kHistorySeconds); (G) a grow of
+    7200 plays the history ONCE (`heldFrames()` = 7200 + the 120-frame
+    seam the old run renders ahead, nothing missing); (W) across a chase, a
+    shrink's bring-forward and a grow, floor and frontier never move back
+    and the frames written equal the frontier's advance (nothing written
+    twice). SABOTAGED (QBX-504, each arm from its own saved bytes, rebuilt,
+    restored, rebuilt, the marker grepped): (a) the pump may render a
+    generator the job owns (its override read as the pump's) - 83 FAIL
+    lines of `playback_test` (QBX-482's "the pump renders the re-chased
+    generator on NO block while the worker holds it (never two renderers)"
+    among them) and 42 sweep cells (P5, P4; the sweep's P1 stays 0); (b) the
+    1 s capacity floor dropped (the history only the job's buffer) - QBX-490
+    "staying track never goes without" and (GC), QBX-492's and (AC),
+    QBX-504 (F), and `rechased.{complete,reopened}.shrinkgrow`; (c) the
+    shrink's bring-forward written 64 frames off its material index -
+    QBX-503 (A)/(A2) and `rechased.complete.shrinkgrow` (P4 2404).
     `live_grow_mid_rechase`: live_disarm_mid_rechase's construction plus
     Later, a sine through tw.test.clap.latency armed with latency 0; Late's
     arm re-chases Fold's sine (chases 250 ms), and 330 ms later Later's
@@ -2520,7 +2556,13 @@ Invariants:
     byte main's (134 cells, 62 pass, 72 failing as pinned, 0 shadow
     disagreements), `playback_test`'s deterministic output is unchanged,
     and "QBX-502 (R)" compares the record's stream read with main's delay
-    line (kept in the test as the reference) sample for sample.
+    line (kept in the test as the reference) sample for sample. M5
+    (QBX-504) holds it: the generator history became its own-output record
+    (a material record, inv. 36 (b)) with no re-pin - the sweep matches its
+    baseline (134 cells, 62 pass, 72 failing as pinned, 0 shadow
+    disagreements) and its log is byte for byte a pre-M4b build's but for
+    the one cell M4b flipped, which matches its pin; `playback_test`'s QBX-486..503 measurements
+    (`heldFrames`, `missingFrames`, every count) print the same.
 40. THE PUMP NEVER BLOCKS ON A PLUGIN RESOURCE IT DOES NOT OWN (plan 61 O8,
     the author-backed `pump-never-blocks-on-plugin`, §3.6) - HOLDS (counted
     in M1; gated from M2, QBX-500). No pump call takes a slot mutex on a
@@ -2629,8 +2671,9 @@ Invariants:
     (the frame's material position). The alignment line is the TRACK
     OUTPUT's record and the bypass line the INSERT INPUT's
     (`twLivePlan::DelayLine` = a stream record and its tap,
-    `twLiveStreamTap`); the rendered-ahead buffers follow in M6, the
-    generator history as a material record in M5. A record is written only
+    `twLiveStreamTap`), and the generator history the job keeps of a held
+    generator is a MATERIAL record (M5, QBX-504: inv. 36 (b)); the
+    rendered-ahead buffers follow in M6. A record is written only
     by its node's owner - the party that renders the track: the pump for a
     track `mayRender()` gives it (inv. 43), the tail or join worker for its
     job's members - inside `twlive::renderLiveTrack()`, and read only below
@@ -2654,13 +2697,17 @@ Invariants:
     stream indices (and the `timeline` part of them), so a stream continues
     across an adoption at the same index. A material record never leaves a
     stale frame readable: a skipped range is either written or moves `floor`
-    (`restartAt()`; M4b writes the shrink's skipped range, M5 moves the
-    generator history onto it). Gates: "QBX-502 (M)" (a write past `cap`
-    moves `floor`; a skip leaves nothing readable).
+    (`restartAt()`; M4b writes the shrink's skipped range into the
+    generator history, a material record since M5, QBX-504). Gates:
+    "QBX-502 (M)" (a write past `cap` moves `floor`; a skip leaves nothing
+    readable); "QBX-504 (W)" (the generator history over a chase, a
+    shrink's bring-forward and a grow: nothing written twice).
 46. MISSING IS NEVER INVENTED (QBX-502, plan 61 O6, M4). A MATERIAL read
     outside [floor, frontier) reports the frames MISSING (silence, counted)
     and defines nothing else; the caller applies A4 (silence, then a
-    fadeFrames fade-in). Nothing reads by material yet (M5). A STREAM read
+    fadeFrames fade-in). The generator history reads by material since M5
+    (QBX-504: the job's `readHistory_()` is `readMaterial()`, and the
+    fade-in after a missing frame is the job's, inv. 36 (b)). A STREAM read
     never plays a frame of another timeline - `readBack()`, the live refill's
     input history (`twLiveInputHistory`, plugins inv. 72), offers only the
     record's `timeline` frames, zeroed at a reposition (inv. 24) - nor a
@@ -2672,7 +2719,9 @@ Invariants:
     into the test as the reference, over a seeded walk of 160 plans: grows,
     shrinks, 0 -> N, past the history, from no line, blocks of 1..256
     frames, timeline cuts; 0 frames off, crossfade and fade-in reached),
-    "QBX-502 (T)", "QBX-502 (M)", "QBX-442 (3)"; QBX-493's and M10's delay
+    "QBX-502 (T)", "QBX-502 (M)", "QBX-442 (3)", "QBX-504 (F)" (the material
+    read of the generator history: below `floor` and at `frontier` missing);
+    QBX-493's and M10's delay
     line cases, unchanged. SABOTAGED (each arm from its own saved bytes,
     rebuilt, restored, rebuilt, the marker grepped): (a) read by material
     instead of stream (`readMaterial()` at the tap, no crossfade or fade-in)

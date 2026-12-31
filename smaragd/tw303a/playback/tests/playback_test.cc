@@ -1706,6 +1706,205 @@ static void runQbx503(tw303aEnvironment &env)
     }
 }
 
+// ==================================================================
+// QBX-504 (plan 61 M5, §3.2; playback invs. 44-46, 36 (b)): THE GENERATOR'S
+// HISTORY IS ITS OWN-OUTPUT RECORD. The join worker re-chases a generator at
+// lag 4800 (driven straight on twLiveJoin, as QBX-503's case), and the case
+// reads the job's MATERIAL record of it (twLiveJoin::historyForTest()):
+//   (F) FLOOR AND FRONTIER: the record is in the material domain; after the
+//       chase its floor is the chase's material and its frontier the
+//       material the run has reached; a read one frame below the floor and a
+//       read at the frontier are both MISSING, the frames between them are
+//       present and are the generator's real material (a reference render);
+//       past the ring's length the floor follows the frontier by exactly the
+//       capacity (at least kHistorySeconds).
+//   (G) A GROW READS THE HISTORY ONCE: a grow of D = 4800 plays the frames
+//       from the history exactly once - heldFrames() is D plus the seam's
+//       crossfade, which the old run renders ahead - with nothing missing.
+//   (W) NOTHING IS WRITTEN TWICE: over a chase, a shrink (whose skipped range
+//       is brought forward into the record, QBX-503) and a grow, the floor
+//       and the frontier never move back, and the frames ever written equal
+//       the frontier minus the chase's material: every index once.
+// ==================================================================
+static void runQbx504(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-504: the generator history is its own-output record ===\n");
+    const length_t BLOCK = 1024;
+    const int      rate  = (int)env.getSRate();
+    const std::uint32_t L0 = 4800, S = 2400, LG = 9600;
+
+    struct MatGen : CountingGen {
+        using CountingGen::process;
+        void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                     const audio::twEventList &ev, audio::twEventOut &eo,
+                     const audio::twProcessContext &ctx) override
+        {
+            CountingGen::process(in, ob, n, ev, eo, ctx);
+            float *const *out = ob ? ob[0] : nullptr;
+            if (!out || !ctx.has(audio::twCtxPosition)) return;
+            for (int c = 0; c < 2; ++c)
+                if (out[c])
+                    for (std::uint32_t i = 0; i < n; ++i)
+                        if (out[c][i] > 0.1f)
+                            out[c][i] = 0.25f + 1e-6f * (float)( ( ctx.position + (std::int64_t)i ) % 100000 ) +
+                                        0.01f * (float)c;
+        }
+    };
+    auto makeSlot = [&]() {
+        auto p = std::make_shared<twPluginSlotProcessor>(
+            env, []() -> std::unique_ptr<twPlugin> { return std::unique_ptr<twPlugin>(new MatGen()); },
+            twPluginIoLayout{ 0, 2 });
+        p->setChannelCount(2);
+        p->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+        p->setLiveOwned(true);
+        return p;
+    };
+
+    struct Outcome {
+        bool ran = false, material = false;
+        std::int64_t floor0 = 0, front0 = 0, wantFloor0 = 0, wantFront0 = 0;
+        length_t belowMissing = 0, atMissing = 0, insideMissing = 1;
+        std::int64_t inside = 0, insideBad = 0;
+        std::int64_t capacity = 0, longFloorLag = -1;
+        std::uint64_t held = 0, missing = 0, regrows = 0;
+        std::uint32_t fade = 0;
+        bool monotone = true, writtenOnce = true;
+        std::int64_t start = 0, lastFront = 0;
+        std::uint64_t written = 0;
+    };
+    // `mode`: 0 (F) chase and run; 1 (G)/(W) chase, shrink, grow.
+    auto run = [&](int mode) {
+        Outcome o;
+        std::thread th([&] {
+            twRtThreadGuard::markLiveThread();
+            auto gen = makeSlot();
+            auto ref = makeSlot();
+            auto planp = std::make_shared<twLivePlan>();
+            twLivePlan &plan = *planp;
+            plan.blockFrames = BLOCK;
+            plan.sampleRate  = rate;
+            plan.transport.playing = true;
+            twLiveTrackPlan t;
+            t.name = "gen"; t.channels = 2; t.parent = 1;
+            t.inserts.push_back(gen);
+            t.insertLin.push_back(L0);
+            plan.tracks.push_back(t);
+            twLiveTrackPlan out;
+            out.name = "out"; out.channels = 2; out.liveChildren.push_back(0);
+            plan.tracks.push_back(out);
+            plan.outputTrack = 1;
+            if (!plan.finalize()) return;
+            o.fade = plan.fadeFrames;
+            const std::int64_t pos0 = 480000;
+            auto pumpRsp = std::make_unique<twLiveRenderState>();
+            twLiveJoin::Rechase r;
+            r.proc = gen; r.lag = L0; r.channels = 2; r.track = 0; r.slot = 0;
+            std::vector<twLiveJoin::Rechase> rv{ r };
+            auto jp = std::make_unique<twLiveJoin>(plan, std::vector<char>(2, 0), std::vector<int>{}, pos0, pos0,
+                                                   *pumpRsp, nullptr, nullptr, nullptr, nullptr, std::move(rv));
+            twLiveJoin &j = *jp;
+            const twLiveOutputRecord *h = j.historyForTest(0);
+            if (!h || j.generators() != 1) return;
+            o.material = h->domain == twLiveOutputRecord::Domain::Material && h->channels == 2;
+            o.capacity = (std::int64_t)h->cap;
+            const int shrinkBlk = 8, growBlk = 12;
+            const int blocks = mode == 0 ? 8 : growBlk + 24;
+            std::vector<float> blk((std::size_t)BLOCK * 2, 0.0f);
+            std::int64_t lastFloor = std::numeric_limits<std::int64_t>::min();
+            for (int b = 0; b < blocks; ++b) {
+                const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
+                if (mode == 1 && b == shrinkBlk) j.retargetRechase(0, L0 - S);
+                if (mode == 1 && b == growBlk) j.retargetRechase(0, LG);
+                j.setPumpAt(p);
+                bool nap = false;
+                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
+                if (b == 0) o.start = (std::int64_t)h->floor;
+                if ((std::int64_t)h->frontier < o.lastFront || (std::int64_t)h->floor < lastFloor)
+                    o.monotone = false;
+                o.lastFront = (std::int64_t)h->frontier;
+                lastFloor   = (std::int64_t)h->floor;
+                // Every index once: the frames written are the frontier's
+                // advance since the chase (no restart, no rewrite).
+                if (j.historyWrittenForTest(0) != (std::uint64_t)( (std::int64_t)h->frontier - o.start ))
+                    o.writtenOnce = false;
+            }
+            o.written = j.historyWrittenForTest(0);
+            o.held    = j.heldFrames();
+            o.missing = j.missingFrames();
+            o.regrows = j.regrows();
+            o.floor0  = (std::int64_t)h->floor;
+            o.front0  = (std::int64_t)h->frontier;
+            o.wantFloor0 = pos0 - (std::int64_t)L0;
+            o.wantFront0 = pos0 + (std::int64_t)blocks * BLOCK - (std::int64_t)L0;
+            if (mode == 0) {
+                // The material read of the record itself.
+                std::vector<float> a((std::size_t)( o.front0 - o.floor0 ) + 1), bb(a.size());
+                float *d[2] = { a.data(), bb.data() };
+                o.belowMissing  = h->readMaterial(o.floor0 - 1, 1, d, 2);
+                o.atMissing     = h->readMaterial(o.front0, 1, d, 2);
+                o.insideMissing = h->readMaterial(o.floor0, (length_t)( o.front0 - o.floor0 ), d, 2);
+                // Against the reference: the same generator by material.
+                std::vector<float> ra((std::size_t)BLOCK), rb((std::size_t)BLOCK);
+                float *ro[2] = { ra.data(), rb.data() };
+                for (std::int64_t m = o.floor0; m < o.front0; m += BLOCK) {
+                    const length_t k = (length_t)std::min<std::int64_t>(BLOCK, o.front0 - m);
+                    std::fill(ra.begin(), ra.end(), 0.0f); std::fill(rb.begin(), rb.end(), 0.0f);
+                    ref->render(nullptr, ro, k, m, true, rate);
+                    for (length_t i = 0; i < k; ++i) {
+                        ++o.inside;
+                        if (a[(std::size_t)( m - o.floor0 + i )] != ra[(std::size_t)i] ||
+                            bb[(std::size_t)( m - o.floor0 + i )] != rb[(std::size_t)i])
+                            ++o.insideBad;
+                    }
+                }
+                // Past the ring's length: the floor trails the frontier by cap.
+                for (int b = blocks; b < blocks + (int)( o.capacity / BLOCK ) + 8; ++b) {
+                    const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
+                    j.setPumpAt(p);
+                    bool nap = false;
+                    if (!j.stepOnce(plan, nap) || nap) return;
+                }
+                o.longFloorLag = (std::int64_t)( h->frontier - h->floor );
+            }
+            o.ran = true;
+        });
+        th.join();
+        return o;
+    };
+
+    const Outcome f = run(0);
+    printf("  (F) ran=%d material=%d floor=%lld (want %lld) frontier=%lld (want %lld) below=%lld at=%lld "
+           "insideMissing=%lld inside=%lld insideBad=%lld cap=%lld long floor lag=%lld\n",
+           (int)f.ran, (int)f.material, (long long)f.floor0, (long long)f.wantFloor0, (long long)f.front0,
+           (long long)f.wantFront0, (long long)f.belowMissing, (long long)f.atMissing,
+           (long long)f.insideMissing, (long long)f.inside, (long long)f.insideBad, (long long)f.capacity,
+           (long long)f.longFloorLag);
+    CHECK(f.ran && f.material, "QBX-504 (F): the generator's history is a MATERIAL record of its channels");
+    CHECK(f.floor0 == f.wantFloor0 && f.front0 == f.wantFront0,
+          "QBX-504 (F): floor = the chase's material, frontier = the material the run has reached");
+    CHECK(f.belowMissing == 1 && f.atMissing == 1,
+          "QBX-504 (F): a read below the floor and a read at the frontier are MISSING");
+    CHECK(f.insideMissing == 0 && f.inside > 0 && f.insideBad == 0,
+          "QBX-504 (F): [floor, frontier) is present and is the generator's real material");
+    CHECK(f.capacity >= (std::int64_t)rate * twLiveJoin::kHistorySeconds && f.longFloorLag == f.capacity,
+          "QBX-504 (F): at least kHistorySeconds held; past the ring the floor trails the frontier by it");
+
+    const Outcome g = run(1);
+    printf("  (G)/(W) ran=%d held=%llu (D %u + fade %u) missing=%llu regrows=%llu monotone=%d writtenOnce=%d "
+           "written=%llu frontier-start=%lld\n",
+           (int)g.ran, (unsigned long long)g.held, (unsigned)( LG - ( L0 - S ) ), (unsigned)g.fade,
+           (unsigned long long)g.missing, (unsigned long long)g.regrows, (int)g.monotone, (int)g.writtenOnce,
+           (unsigned long long)g.written, (long long)( g.lastFront - g.start ));
+    CHECK(g.ran && g.regrows == 1, "QBX-504 (G): the case ran, one grow taken");
+    CHECK(g.fade <= (std::uint32_t)BLOCK && g.held == (std::uint64_t)( LG - ( L0 - S ) ) + g.fade && g.missing == 0,
+          "QBX-504 (G): a grow plays its difference from the history ONCE (heldFrames = D + the seam), "
+          "nothing missing");
+    CHECK(g.monotone && g.writtenOnce && g.written == (std::uint64_t)( g.lastFront - g.start ),
+          "QBX-504 (W): nothing is written twice - floor and frontier never move back, and the frames "
+          "written are the frontier's advance (the shrink's bring-forward included)");
+}
+
 // QBX-498 (plan 61 M0): the live-lane interleaving sweep, live_sweep.cc.
 int runLiveSweep(int argc, char **argv);
 
@@ -1724,9 +1923,10 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
-    // `playback_test --qbx503` runs only QBX-503's case.
+    // `playback_test --qbx503` runs only QBX-503's case (and QBX-504's).
     if (argc > 1 && std::string(argv[1]) == "--qbx503") {
         runQbx503(env);
+        runQbx504(env);
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -8094,7 +8294,7 @@ int main(int argc, char **argv)
         }
 
         // (M) THE MATERIAL DOMAIN: only [floor, frontier) is defined; the rest
-        // is missing (O6). Present, read by nobody else yet (M5).
+        // is missing (O6). The join's generator history reads it (M5: "QBX-504").
         {
             std::vector<float> st(1000u, 0.0f);
             twLiveOutputRecord r;
@@ -13068,6 +13268,9 @@ int main(int argc, char **argv)
 
     // QBX-503 (plan 61 M4b): a shrink's skipped range keeps its material.
     runQbx503(env);
+
+    // QBX-504 (plan 61 M5): the generator history is its own-output record.
+    runQbx504(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and

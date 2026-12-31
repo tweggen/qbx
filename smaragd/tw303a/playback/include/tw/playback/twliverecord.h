@@ -79,8 +79,8 @@ struct twLiveStreamTap {
 // - MATERIAL: the material position of the frame. readMaterial() defines one
 //   thing: a frame outside [floor, frontier) is MISSING (written as silence
 //   and counted); the caller applies A4 (silence, then a fadeFrames
-//   fade-in). Nothing reads by material yet: the generator history moves
-//   onto it in M5.
+//   fade-in). The join's generator history is a material record (QBX-504,
+//   plan 61 M5: twLiveJoin::historyForTest()).
 //
 // O3 (inv. 44) ONE WRITER: the record is written only by its node's owner -
 // the party that renders the track (the pump for a track mayRender() gives

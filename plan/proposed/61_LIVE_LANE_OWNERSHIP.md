@@ -1461,6 +1461,46 @@ job merge.)
 - **No forward references to flip**: `git grep -E "until M4b|\(M4b\)|M4b's"`
   finds only this plan's own milestone prose.
 
+**Corrections from the build of M5 (QBX-504, 2026-12-31).**
+
+- **`mat_` became the record's `frontier`, not only `histFrom_` its
+  `floor`.** After M4b the material a held generator's run has reached and
+  the end of its history are the same number at every step (each render
+  appends what it rendered; each jump is a restart), so the job keeps one:
+  the record's frontier is the slot's continuity. The writes are the
+  record's one append (`writeHistory_()`: the block render, the shrink's
+  bring-forward, the arriving generators' taps), the jumps `restartAt()`,
+  and `readHistory_()` is `readMaterial()` plus the job's fade-in.
+- **The record borrows the job's storage** (a null `ring`, as the unit
+  tests build records), not `twLiveRingPool`: the pool is taken from on the
+  main thread by `finalize()`, while a join is built on the pump in the
+  adoption, whose allocation it already is.
+- **A negative material index is defined now.** The old ring index was
+  `m % cap` cast to an unsigned, so a material position below 0 (a block
+  earlier than the generator's lag) would have indexed outside the ring;
+  the record's `at()` wraps it. No gate or sweep cell reaches it (the sweep
+  and every `playback_test` count are unchanged).
+- **Arm (a) as built.** The record is the job's member state, so the pump
+  has no path to write it; "write from the pump while the job owns it" is
+  the pump RENDERING the generator the job owns (its insert override read
+  as the pump's, so the generator's own output is produced by a second
+  writer). It fails QBX-482's "never two renderers" check and 82 other
+  `playback_test` lines, and 42 sweep cells - through P5 (the pump takes
+  the slot's lock) and P4, not P1, which stays 0 there (not investigated:
+  the arm fails without it).
+- **Arm (b)** (the history only the job's buffer) fails QBX-490's
+  "never goes without" and (GC), QBX-492's and (AC), QBX-504 (F) and two
+  `shrinkgrow` cells. **Arm (c)** (the bring-forward's frames written 64
+  frames off their material index) fails QBX-503 (A)/(A2) and
+  `rechased.complete.shrinkgrow`.
+- **Bit-identity, measured.** The sweep's log is byte for byte a pre-M4b
+  build's except the one cell M4b flipped (which matches its pin), with no
+  re-pin (62 pass, 72 failing as pinned, 0 shadow disagreements); every
+  QBX-486..503 measurement `playback_test` prints is unchanged (only
+  wall-clock timings differ).
+- **Forward references flipped**, each in its own commit: invs. 44, 45 and
+  46, `twliverecord.h`'s domain comment and QBX-502 (M)'s comment.
+
 ---
 
 ## 9. Questions (all answered by the author, 2026-12-28)
