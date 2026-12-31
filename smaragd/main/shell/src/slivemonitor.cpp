@@ -3810,6 +3810,14 @@ QString SLiveMonitor::describe() const
                  .arg( (qulonglong)( pump_ ? pump_->restartReplayedFrames() : 0 ) )
                  .arg( (qulonglong)( pump_ ? pump_->restartStarvedFrames() : 0 ) );
     }
+    // APPENDED (QBX-506, plan 61 M7; playback inv. 29's job rule): the live
+    // worker jobs' MISS ACCOUNT, the counter plan 61 M9's entry criterion
+    // reads - late frames at the pump's late points that were a CAPACITY
+    // miss (the member was ready, its resources free, while its worker ran a
+    // member sharing none of them) and those that were a RESOURCE miss.
+    s += QStringLiteral( " jobCapacityMisses=%1 jobResourceMisses=%2" )
+             .arg( (qulonglong)( pump_ ? pump_->jobCapacityMissFrames() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->jobResourceMissFrames() : 0 ) );
     return s;
 }
 
