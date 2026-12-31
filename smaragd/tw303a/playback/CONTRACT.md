@@ -2697,8 +2697,8 @@ Invariants:
     stream indices (and the `timeline` part of them), so a stream continues
     across an adoption at the same index. A material record never leaves a
     stale frame readable: a skipped range is either written or moves `floor`
-    (`restartAt()`; M4b writes the shrink's skipped range, M5 moves the
-    generator history onto it). Gates: "QBX-502 (M)" (a write past `cap`
+    (`restartAt()`; M4b writes the shrink's skipped range into the
+    generator history, a material record since M5, QBX-504). Gates: "QBX-502 (M)" (a write past `cap`
     moves `floor`; a skip leaves nothing readable).
 46. MISSING IS NEVER INVENTED (QBX-502, plan 61 O6, M4). A MATERIAL read
     outside [floor, frontier) reports the frames MISSING (silence, counted)
