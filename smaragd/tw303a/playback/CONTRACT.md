@@ -2703,7 +2703,9 @@ Invariants:
 46. MISSING IS NEVER INVENTED (QBX-502, plan 61 O6, M4). A MATERIAL read
     outside [floor, frontier) reports the frames MISSING (silence, counted)
     and defines nothing else; the caller applies A4 (silence, then a
-    fadeFrames fade-in). Nothing reads by material yet (M5). A STREAM read
+    fadeFrames fade-in). The generator history reads by material since M5
+    (QBX-504: the job's `readHistory_()` is `readMaterial()`, and the
+    fade-in after a missing frame is the job's, inv. 36 (b)). A STREAM read
     never plays a frame of another timeline - `readBack()`, the live refill's
     input history (`twLiveInputHistory`, plugins inv. 72), offers only the
     record's `timeline` frames, zeroed at a reposition (inv. 24) - nor a
