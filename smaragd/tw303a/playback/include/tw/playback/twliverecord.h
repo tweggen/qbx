@@ -74,8 +74,16 @@ struct twLiveStreamTap {
 //   what twLivePlan::runDelayLine() always played) and readBack() (the
 //   insert's input history, twLiveInputHistory, only this timeline's
 //   frames). The alignment line (the track output's record) and the bypass
-//   line (the insert input's record) are stream records (M4); so will the
-//   rendered-ahead buffers be (M6).
+//   line (the insert input's record) are stream records (M4); so are the
+//   RENDERED-AHEAD buffers (QBX-505, plan 61 M6): the join's root records
+//   (an arriving root's output, a sum), each re-chased generator's record of
+//   the ASSEMBLED block the consumer plays (the history replay, the seam
+//   crossfade and the fade-in made by the job, plan 61 N3), and the tail's
+//   record of the departing members' sum. Their stream index is the
+//   position of the block the pump plays it at (the job's run from `want`,
+//   the tail's from its start); a tail restart begins a new run there
+//   (restartAt()). They are read on another thread than the one that
+//   writes them, through the bounds the writer PUBLISHES (readAhead()).
 // - MATERIAL: the material position of the frame. readMaterial() defines one
 //   thing: a frame outside [floor, frontier) is MISSING (written as silence
 //   and counted); the caller applies A4 (silence, then a fadeFrames
