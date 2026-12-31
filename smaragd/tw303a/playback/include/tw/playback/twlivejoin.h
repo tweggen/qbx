@@ -16,6 +16,10 @@ namespace audio { class twPluginSlotProcessor; }
 
 // THE JOIN: AN ARRIVING TRACK'S CHASE OFF THE PUMP'S CRITICAL PATH (QBX-460;
 // playback inv. 29; the author's `live-heavy-chase-off-critical-path`).
+// Since QBX-506 (plan 61 M7) the ARRIVING and RE-CHASED member of a twLiveJob
+// (twlivejob.h): the join worker's instance holds the members, handed in, and
+// steps them by the pick rule; a part of one that departs moves to the tail
+// worker's instance by its records (twLiveTail::attachJoin()).
 //
 // A kept plan reposition (an arm while playing, QBX-436) used to chase every
 // arriving instrument ON THE PUMP THREAD - reset + chase + up to 4 s of
