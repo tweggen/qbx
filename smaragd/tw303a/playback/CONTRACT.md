@@ -1284,7 +1284,9 @@ Invariants:
       first heard there past the JOIN member's deadline (by that much:
       `twLiveTail::joinLateFrames()`, counted where `joinGapFrames()` is, on
       the tail's renderer, into the same account, which the pump shares with
-      the tail) - as a CAPACITY miss when the late member was stamped (ready,
+      the tail; a member split between the pump and a tail is so counted at
+      each side's first-heard point, each part by its own lateness) - as a
+      CAPACITY miss when the late member was stamped (ready,
       its resources free, while its worker ran a member it shares nothing
       with: a second worker could have run it), else as a RESOURCE miss
       (`jobCapacityMissFrames()`, `jobResourceMissFrames()`, `jobLateEvents()`;
