@@ -1501,6 +1501,53 @@ job merge.)
 - **Forward references flipped**, each in its own commit: invs. 44, 45 and
   46, `twliverecord.h`'s domain comment and QBX-502 (M)'s comment.
 
+**Corrections from the build of M6 (QBX-505, 2026-12-31).**
+
+- **The stream index of a rendered-ahead record is the block's position.**
+  §3.2 calls a stream index "the n-th frame the node produced"; for the
+  join's root and re-chase records and the tail's record it is the
+  position of the block the pump plays (the join already indexed its ring
+  `pos % cap`), each run starting at the job's `want` or the tail's start.
+  A tail restart begins a new run at the restart's position
+  (`restartAt()`), as a material record's jump does.
+- **A rendered-ahead record is read through PUBLISHED bounds.** Its writer
+  (the join or tail worker, or the pump holding the tail) and its reader
+  (the pump, or a tail reading a job's part) are on different threads, so
+  the reader never reads the record's `floor` or `frontier`: it reads
+  `readAhead()` / `heldAhead()` with the bounds the writer published after
+  the frames, the job's `written()` and the tail's `startPos()` /
+  `written()`, which already existed. The record's fields stay plain (an
+  atomic member would make the record unmovable, and the alignment lines
+  move theirs at a carry).
+- **The tail's sum is assembled in a block, then written.** It used to be
+  summed (and its cap faded) in place in the buffer; the record has one
+  write, so the block is assembled in `blk_` (sized at `handOff()`, the
+  worker state's allocation) and written - the same arithmetic, the same
+  frames. A dropped re-chase (no consumer reads it) is written silent, so
+  every record's frontier stays the job's.
+- **Arm (a) does not fail QBX-454 (1).** Every reader already tests the
+  published frontier before it reads (the pump's `pos < W`, the tail's
+  `pos + n <= W`, the pump's own wait and run-out on the tail's
+  `written()`), so a record that let a read reach the frontier block
+  changes nothing they ask for. It fails the direct gate "QBX-505 (A)",
+  added for that (the record's test is a second line), and (N)/(S).
+- **Arm (b)** (the tail reads the handed records a block early) fails 8
+  sweep cells on P4 (905 - 7051); `playback_test` passes it.
+- **Arm (c) as built**: the job writes the replay without the seam
+  crossfade, and the pump and the tail each crossfade it from the history
+  with fade state of their own. It fails the direct gate "QBX-505 (C)" (the
+  re-chase record holds the job's assembled seam), QBX-503 (A) and 9 sweep
+  cells; not (C)/(C2), whose fade-in is the readers' own already (a seam
+  made by the readers differs only when one seam spans the hand-over,
+  which no gate reaches).
+- **Bit-identity, measured**: the sweep's log is byte for byte 100ffd00's
+  (62 pass, 72 failing as pinned, 0 shadow disagreements), with no re-pin;
+  `playback_test`'s output differs from 100ffd00's only in wall-clock lines
+  (the QBX-439/444 real-callback seams, QBX-287 (c)'s storm, a flip block)
+  that differ by the same amounts between two runs of 100ffd00.
+- **Forward references flipped**, each in its own commit: inv. 44 and
+  `twliverecord.h`'s domain comment.
+
 ---
 
 ## 9. Questions (all answered by the author, 2026-12-28)
