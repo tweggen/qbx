@@ -938,6 +938,17 @@ Invariants:
       never silent for good). The job posted to it is the tail and the plan
       (the worker holds the plan; the plan holds the tail; no cycle survives
       the job).
+      THE BUFFER IS THE TAIL'S RECORD (QBX-505, plan 61 M6; invs. 44-46):
+      a STREAM record (a sum has no material offset), `twLiveTail::record()`,
+      indexed by the block position the pump plays it at, its run from the
+      hand-off's position (a restart, inv. 31, begins a new run at the
+      restart's position: `restartAt()`). Its one writer is the tail's
+      renderer - the worker, or the pump holding it (inv. 34's
+      `pumpTake()`) - which assembles each block's sum (and the cap's fade)
+      and then writes it at the frontier, then PUBLISHES it (`written()`,
+      release). The pump reads it only through those published bounds,
+      [`startPos()`, `startPos() + written()`) (`heldAhead()` /
+      `readAhead()`): never at or past them, never before the run.
       PLAYING IT. The pump sums the tail's block at `tailParent` where the
       masked children were summed (the same unity sum, the same clamp), writes
       it as the FLUX (once, for every masked flux track), and a masked output
@@ -1240,7 +1251,11 @@ Invariants:
       `twlive::renderLiveTrack()` (rs.pump false: no input), first [want - K,
       want) as the chain pre-roll (inv. 24's formula on the join's tracks; its
       restart rerun, inv. 25, on the worker, counted in the pump's counters),
-      then block by block from `want` into a circular buffer per root, until
+      then block by block from `want` into a circular buffer per root - since
+      QBX-505 (plan 61 M6) the root's OUTPUT RECORD, a STREAM record (a sum)
+      indexed by the block position the pump plays, its run from `want`,
+      the worker its one writer (inv. 44), published by the frontier
+      `written()` after the frames (`rootRecord()`) - until
       its frontier is `3 + ceil(fadeFrames / block)` blocks past the block the
       pump last named (`setPumpAt()`), ON THE PUMP'S GRID (a shorter block
       realigns it after a catch-up of the pump's) - then Complete. More than
@@ -1256,7 +1271,13 @@ Invariants:
       would have rendered, no fade, the arm seam's rules (QBX-444) as before.
       A member's buffer is read only once THAT MEMBER is Complete (never
       while written; QBX-501: per member, `joinEarlyReadsForTest()` 0 in
-      every case - another member's state decides nothing).
+      every case - another member's state decides nothing), and (QBX-505)
+      only through the bounds the worker published, [`want`, `written()`)
+      (`twLiveOutputRecord::readAhead()`): never at or past that frontier,
+      never a block the ring has lapped, never before `want`. Every reader
+      already tested the frontier before it read (the pump's `pos < W`, the
+      tail's `pos + n <= W`), so the record's own test is a second line,
+      gated directly ("QBX-505 (A)").
       A root first heard past `want` FADES IN over `fadeFrames`
       (`joinFadeIns()`), never a cut. At the worker's frontier the pump HANDS
       BACK: the delay lines carried from the plan the worker rendered when a
@@ -1649,7 +1670,8 @@ Invariants:
       rule, unchanged). It is the PROCESSOR that goes to the worker, not its
       track: the worker renders it alone (no input; a generator never reads
       one - the host adds the pass-through) at its NEW lag into a circular
-      buffer of its own (`twLiveJoin::Rechase`, `copyRechase()`), in the same
+      buffer of its own (`twLiveJoin::Rechase`, `copyRechase()`; since
+      QBX-505 its own STREAM record, inv. 36 (b)), in the same
       job as any arrival of the same republish (QBX-501: a member of its own
       when a job already runs - inv. 29's A SECOND ARRIVAL). The pump
       keeps rendering its track - its input, its children, its frozen
@@ -2073,7 +2095,11 @@ Invariants:
     The disarm no longer cancels the job, so THE DEFERRAL above is reached
     only for a job an earlier plan cancelled (a lag that grew, a seek) whose
     worker is still inside a block; `live_disarm_mid_rechase` is ENABLED.
-    The paragraph below is main's state before QBX-488, kept as measured.)
+    The paragraph below is main's state before QBX-488, kept as measured.
+    Correction 2026-12-31, QBX-505, plan 61 M6: what the tail is handed is
+    the job's RECORDS - the re-chase's record of its assembled block and an
+    arriving root's output record, inv. 36 - not a buffer of the job's that
+    the tail asks the job to copy.)
     NOT COVERED - AN OPEN DECISION: THE DEPARTING TRACK'S OWN MATERIAL AT
     THAT DISARM. The job that was re-chasing the generator is cancelled, so
     the tail worker must chase it at the tail's first block; the run-out
@@ -2160,8 +2186,16 @@ Invariants:
       part departing under a tail already handed off.)
       THE TAIL. `twLiveTail::attachJoin()`, then per block
       (`joinBlock()`): below the job's frontier it PLAYS THE JOB'S BUFFER,
-      while the job still runs too (`copyRechase` / `copyRoot` with
-      `running`: frames below the frontier are final, and the worker - done
+      while the job still runs too. (QBX-505, plan 61 M6: THE HAND-OVER
+      PASSES A RECORD - each part the tail takes names the job's record it
+      is played from, `JoinRechase::rec` / `JoinRoot::rec`: the re-chase's
+      own stream record of the block the job ASSEMBLED - its history
+      replay, the seam crossfade and the fade-in after missing material are
+      the job's, made once, never the readers' (plan 61 N3: a seam made by
+      each reader would need its fade state carried between them, the A9
+      class) - or an arriving root's output record; the tail reads it as
+      the pump does, `readAhead()` through [`want`, `written()`).) Frames
+      below the frontier are final, and the worker - done
       `margin` blocks past the pump's block, which the tail is at or past -
       never laps them in its `margin` + 4 block buffer; the tail is at most 3
       blocks past the pump, inside the margin, so the job's target needs no
@@ -2294,7 +2328,11 @@ Invariants:
       (O3), inside the member's step; it is read only by material
       (`readMaterial()`, O6). The seam assembly - the fade-in after missing
       material, the crossfade from the old run, the lag rendered last -
-      stays with the job (plan 61 N3). At the block where the worker takes the grown
+      stays with the job (plan 61 N3), and what it assembles is written
+      into the re-chase's OWN stream record (QBX-505, M6:
+      `twLiveJoin::rechaseRecord()`), the block the consumers play - apart
+      from the history, which holds the generator's raw output by
+      material. At the block where the worker takes the grown
       lag the generator HOLDS its run: the job plays the difference AGAIN
       from the history, crossfaded over the plan's `fadeFrames` from the old
       run's continuation (which the worker renders on for that crossfade),
@@ -2430,6 +2468,33 @@ Invariants:
     history never held; inv. 36 (b)), `rechased.reopened.shrinkgrow` P4=1,
     `rechased.cancelled.shrinkgrow` P2=1000 P3=1 P4=5802 (the cancel and seek
     families).
+    THE RENDERED-AHEAD RECORDS (QBX-505, plan 61 M6) are a representation
+    change (inv. 39): the sweep's log is byte for byte main's, and every
+    `playback_test` measurement is unchanged (only wall-clock lines differ,
+    as between two runs of main). Gates: `playback_test` "QBX-505" (A) a
+    read is the frames written at those indices, across the ring's end, and
+    nothing at or past the PUBLISHED frontier (a block the record holds but
+    has not published included), lapped, or before the run; `whole` all or
+    nothing; (N) a new run holds nothing of the old; (S) a null channel
+    writes silence; (C) across a grow's seam the re-chase record holds the
+    job's crossfade of the old run into the replay, both read back from the
+    history, then the replay alone. SABOTAGED (each arm from its own saved
+    bytes, rebuilt, restored, rebuilt, the marker grepped): (a) the read
+    ahead allows a block at the frontier - "QBX-505 (A)" and (N)/(S) fail,
+    nothing else: every reader tests the frontier itself before it reads,
+    so the record's test is a second line (QBX-454 (1) does not see it);
+    (b) the tail reads the handed records a block early - 8 sweep cells,
+    P4 905 - 7051
+    (`{arriving,rechased}.{posted,inblock,complete,reopened}.disarm`);
+    `playback_test` passes; (c) the seam crossfade
+    made by the readers (the job writes the replay raw; the pump and the
+    tail each crossfade it from the history with fade state of their own) -
+    "QBX-505 (C)", QBX-503 (A) and 9 sweep cells, P4 1 - 2
+    (`arriving.reopened.{arm,disarm,laggrow,lagshrink,aligngrow,alignshrink}`,
+    `arriving.complete.laggrow`, `rechased.reopened.{laggrow,aligngrow}`),
+    not the (C)/(C2) A9 gates: a
+    reader-side seam is reached there only when one seam spans the
+    hand-over.
 
 37. A NEW LIVE TRANSITION CASE IS A SWEEP CELL (QBX-498, plan 61 O7, M0). A
     fix to a live transition adds or flips a cell of the interleaving sweep
@@ -2678,12 +2743,18 @@ Invariants:
     (`twLivePlan::DelayLine` = a stream record and its tap,
     `twLiveStreamTap`), and the generator history the job keeps of a held
     generator is a MATERIAL record (M5, QBX-504: inv. 36 (b)); the
-    rendered-ahead buffers follow in M6. A record is written only
+    rendered-ahead buffers are STREAM records (M6, QBX-505: the join's
+    root and re-chase records, inv. 29 and 33, and the tail's, inv. 22),
+    read on another thread through the bounds their writer publishes
+    (`readAhead()`). A record is written only
     by its node's owner - the party that renders the track: the pump for a
     track `mayRender()` gives it (inv. 43), the tail or join worker for its
     job's members - inside `twlive::renderLiveTrack()`, and read only below
     its `frontier`: every read (`readStream()`, `readBack()`,
-    `readMaterial()`) is of an index < frontier by construction. Its ring has
+    `readMaterial()`) is of an index < frontier by construction, and a
+    rendered-ahead record's (`readAhead()`, QBX-505) of an index below the
+    frontier its writer PUBLISHED - the reader, on another thread, never
+    reads the writer's own `floor` or `frontier`. Its ring has
     one owner (QBX-493): a carry moves it (`CarryMode::Swap`, the pump's own
     lines) or copies the frames (a worker's line), never shares it. A record
     is CARRIED BY IDENTITY: the next plan's record of (key, slot) continues

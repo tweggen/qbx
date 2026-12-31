@@ -178,6 +178,20 @@ public:
     // the buffer is `margin` + 4 blocks.
     bool copyRechase( std::size_t e, offset_t pos, length_t n, float *dst, std::size_t stride,
                       bool running = false ) const;
+    // QBX-505 (plan 61 M6): THE RENDERED-AHEAD RECORDS. Re-chase `e`'s
+    // record of the assembled block the consumer plays (the history replay,
+    // the seam crossfade, the fade-in: the job's, N3) and root `r`'s output
+    // record (a sum), both STREAM records indexed by the block position the
+    // pump plays, their run starting at want(). The worker is their one
+    // writer; a reader (the pump, or a tail the job's part was handed to)
+    // reads them only through readAhead() with [want(), written()) - the
+    // bounds the worker published - and only below that frontier. The
+    // join -> tail hand-over (inv. 36) passes these records. Null past the
+    // last.
+    const twLiveOutputRecord *rechaseRecord( std::size_t e ) const
+    { return e < crec_.size() ? &crec_[e] : nullptr; }
+    const twLiveOutputRecord *rootRecord( std::size_t r ) const
+    { return r < rrec_.size() ? &rrec_[r] : nullptr; }
 
     // PUMP THREAD: the block the pump renders now. The worker's target.
     void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); }
@@ -340,12 +354,20 @@ private:
     const int                                  margin_;
     const int                                  rate_;
     length_t                                   cap_ = 0;
-    // One circular buffer per root, planar: rootCh_[r] x cap_.
+    // One circular buffer per root, planar: rootCh_[r] x cap_ - QBX-505
+    // (plan 61 M6): the storage of the root's OUTPUT RECORD (rrec_, stream,
+    // indexed by block position from want_), written by the worker only and
+    // read through written(); rootPtrs_ is the write's channel pointers.
     std::vector<std::vector<float> >           buf_;
+    std::vector<twLiveOutputRecord>            rrec_;
+    std::vector<const float *>                 rootPtrs_;
     // QBX-482: the re-chases, one circular buffer each (channels x cap_), and
     // the worker's render scratch for them (widest x block) with its pointers.
+    // QBX-505: each buffer the storage of the re-chase's own STREAM record of
+    // the assembled block (crec_; plan 61 N3).
     std::vector<Rechase>                       rechase_;
     std::vector<std::vector<float> >           rbuf_;
+    std::vector<twLiveOutputRecord>            crec_;
     std::vector<float>                         rscratch_;
     std::vector<float *>                       rptrs_;
     length_t                                   rstride_ = 1;   // rscratch_'s channel stride (QBX-503)

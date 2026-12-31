@@ -3,6 +3,7 @@
 
 #include "tw/core/twtypes.h"
 #include "tw/devices/precise_waiter.h"
+#include "tw/playback/twliverecord.h"
 #include "tw/playback/twliverender.h"
 
 #include <atomic>
@@ -186,9 +187,14 @@ public:
     length_t capFrames() const { return cap_; }
     idx_t    channels() const  { return channels_; }
     std::uint32_t fadeFrames() const { return fade_; }
-    // Planar, capFrames() frames per channel.
-    const float *data( idx_t c ) const
-    { return buf_.empty() ? nullptr : buf_.data() + (std::size_t)c * (std::size_t)cap_; }
+    // QBX-505 (plan 61 M6): THE TAIL'S RECORD - the departing members' sum
+    // at the parent's width, a STREAM record (a sum) indexed by the block
+    // position the pump plays it at, its run from startPos() (a restart
+    // begins a new run there). Written by the tail's renderer only (the
+    // worker, or the pump holding it: pumpTake()); read by the pump only
+    // through readAhead() with [startPos(), startPos() + written()), the
+    // bounds published after the frames.
+    const twLiveOutputRecord &record() const { return rec_; }
 
     // ANY THREAD. See the state table above.
     void cancel();
@@ -388,10 +394,15 @@ private:
     // the tail when the hand-off is at that start. Allocates (the call that
     // hands off).
     // `ramp`: the frames of the fade-in the pump already played of it.
+    // QBX-505 (plan 61 M6): THE HAND-OVER PASSES A RECORD - each part names
+    // the job's record the tail plays it from (`rec`: the re-chase's record
+    // of its assembled block, or the root's output record), read through the
+    // job's published frontier like the pump's read.
     struct JoinRechase { std::size_t e = 0; int track = -1; int slot = -1; bool fade = false;
-                         std::uint32_t ramp = 0; };
+                         std::uint32_t ramp = 0; const twLiveOutputRecord *rec = nullptr; };
     struct JoinRoot {
         std::size_t r = 0;
+        const twLiveOutputRecord *rec = nullptr;
         int         track = -1;
         // (tail-plan track, job-plan track) for the root and every track
         // under it: the tail renders none of them until the hand-over.
@@ -433,7 +444,13 @@ private:
     const std::uint32_t fade_;
     const bool          mayEndOnSilence_;
     const length_t      silentFrames_;
+    // The record's storage (allocated on the main thread), the record
+    // (QBX-505), and the block the sum is assembled in before it is written
+    // (sized at handOff(), with the worker's other state).
     std::vector<float>  buf_;
+    twLiveOutputRecord  rec_;
+    std::vector<float>  blk_;
+    std::vector<const float *> blkPtrs_;
 
     std::atomic<int>      state_{ (int)State::Pending };
     std::atomic<offset_t> start_{ 0 };

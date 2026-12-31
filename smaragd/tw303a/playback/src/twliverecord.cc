@@ -19,7 +19,7 @@ void twLiveOutputRecord::write( const float *const *src, idx_t nch, length_t n )
         const float *x    = src[c];
         std::size_t  w    = w0;
         for( std::size_t i = 0; i < nn; ++i ) {
-            ring[w] = x[i];
+            ring[w] = x ? x[i] : 0.0f;
             if( ++w == cap ) w = 0;
         }
     }
@@ -138,6 +138,32 @@ length_t twLiveOutputRecord::readMaterial( offset_t m, length_t n, float *const 
         }
     }
     return n - present;
+}
+
+length_t twLiveOutputRecord::heldAhead( offset_t idx, length_t n, offset_t lo, offset_t hi ) const
+{
+    if( !buf || cap == 0 || n <= 0 ) return 0;
+    // O3: below the frontier the writer published, never at or after it; and
+    // not an index the ring has lapped since.
+    if( idx < lo || idx < hi - (offset_t)cap || idx >= hi ) return 0;
+    return (length_t)std::min<offset_t>( (offset_t)n, hi - idx );
+}
+
+length_t twLiveOutputRecord::readAhead( offset_t idx, length_t n, float *dst, std::size_t stride,
+                                        idx_t nch, offset_t lo, offset_t hi, bool whole ) const
+{
+    const length_t k = heldAhead( idx, n, lo, hi );
+    if( k <= 0 || !dst || ( whole && k < n ) ) return 0;
+    nch = std::min<idx_t>( nch, channels );
+    const std::size_t a     = at( idx );
+    const std::size_t first = std::min<std::size_t>( (std::size_t)k, cap - a );
+    for( idx_t c = 0; c < nch; ++c ) {
+        const float *ring = channel( c );
+        float       *d    = dst + (std::size_t)c * stride;
+        std::copy( ring + a, ring + a + first, d );
+        if( first < (std::size_t)k ) std::copy( ring, ring + ( (std::size_t)k - first ), d + first );
+    }
+    return k;
 }
 
 // --- QBX-493: the delay rings' pool -----------------------------------------

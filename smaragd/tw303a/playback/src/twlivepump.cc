@@ -1640,6 +1640,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
                 jr.slot  = M.rechaseTailSlot[e];
                 jr.fade  = fadeHere && e < M.rechaseFadeOk.size() && M.rechaseFadeOk[e];
                 jr.ramp  = e < M.rechaseRamp.size() ? M.rechaseRamp[e] : 0u;
+                jr.rec   = M.join->rechaseRecord( e );   // QBX-505: the record itself
                 if( jr.fade ) {
                     const float *src = M.rechaseFadeOut.data() + e * M.rechaseWidest * (std::size_t)M.rechaseFadeN;
                     fadeOut.insert( fadeOut.end(), src,
@@ -1653,6 +1654,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
                 if( M.rootOwner[r] != 1 || !M.plan ) continue;
                 twLiveTail::JoinRoot jt;
                 jt.r     = r;
+                jt.rec   = M.join->rootRecord( r );      // QBX-505
                 jt.track = M.rootTailTrack[r];
                 jt.ramp  = r < M.rootFade.size() ? M.rootFade[r] : 0u;
                 // The root and everything under it, by first insert.
@@ -2154,8 +2156,10 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
         tailExhausted_ = true;
         return nullptr;
     }
-    const length_t avail = (length_t)std::max<offset_t>(
-        0, std::min<offset_t>( (offset_t)frames, (offset_t)w - off ) );
+    // QBX-505 (plan 61 M6): what the tail's RECORD holds from `pos`, by the
+    // bounds the worker published - [X, X + w) - never at or past them.
+    const twLiveOutputRecord &rec = tailLive_->record();
+    const length_t avail = rec.heldAhead( pos, frames, X, X + (offset_t)w );
     // QBX-481: A RESTARTED TAIL COMES IN once the worker has this block and
     // the next (the run-out rule's own condition, so it can still fade out
     // later) - until then the departing members wait, silent, and nothing is
@@ -2190,10 +2194,9 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
     }
     const idx_t       ch = tailLive_->channels();
     const std::size_t fr = (std::size_t)frames;
+    if( avail > 0 ) rec.readAhead( pos, avail, tailScratch_.data(), fr, ch, X, X + (offset_t)w, true );
     for( idx_t c = 0; c < ch; ++c ) {
         float       *d = tailScratch_.data() + (std::size_t)c * fr;
-        const float *s = tailLive_->data( c );
-        if( avail > 0 && s ) std::copy( s + off, s + off + avail, d );
         std::fill( d + avail, d + fr, 0.0f );
         if( fadeIn ) {
             const length_t f = std::min<length_t>( (length_t)tailLive_->fadeFrames(), avail );
