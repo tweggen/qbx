@@ -11,7 +11,7 @@
 # It walks the FIRST-PARENT history of <bad> after <good> -- on main that is
 # one merge commit per PR -- and binary-searches it, building each step in its
 # own worktree (<repo>/.claude/worktrees/rt-bisect, RT_BISECT_WORKTREE) and
-# running the case N times under the runner's load (RT_LOAD spinners, fd 9
+# running the case N times under the runner's load (RT_LOAD spinners at RT_DUTY%, fd 9
 # closed). Each step is judged by tools/rt_stats.py's test, the SAME one the
 # runner flags by, against the case's BASELINE: its rows in rt-history.tsv at
 # <good> and <good>'s first-parent ancestors, plus N runs measured at <good>
