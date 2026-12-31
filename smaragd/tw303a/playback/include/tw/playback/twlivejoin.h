@@ -2,6 +2,7 @@
 #define _TW_LIVE_JOIN_H_
 
 #include "tw/core/twtypes.h"
+#include "tw/playback/twliverecord.h"
 #include "tw/playback/twliverender.h"
 #include "tw/playback/twlivetail.h"
 
@@ -208,13 +209,14 @@ public:
     //   starts again at the new material, and below that is missing;
     //   GREW (another member's latent arm) - its material moves BACK by the
     //   difference. The generator is not reset: it HOLDS its run while the
-    //   job plays the difference again from the generator's own output (the
-    //   history, kept by material position), crossfaded over the plan's
-    //   fadeFrames from the old run's continuation at the block where the
-    //   worker takes the new lag - as a growing alignment delay repeats its
-    //   difference once (dec11a35). Material the generator never rendered
-    //   (before its chase, or older than kHistorySeconds) is silence, and
-    //   the first frames after it fade in. The job completes only once every
+    //   job plays the difference again from the generator's own output (its
+    //   history: the generator's own-output RECORD, material domain, see
+    //   historyForTest()), crossfaded over the plan's fadeFrames from the
+    //   old run's continuation at the block where the worker takes the new
+    //   lag - as a growing alignment delay repeats its difference once
+    //   (dec11a35). Material outside the record's [floor, frontier) - before
+    //   its chase, or no longer held - is MISSING: silence, and the first
+    //   frames after it fade in. The job completes only once every
     //   held generator renders in step again (its material at the frontier
     //   is the frontier minus its lag), so whoever renders it from there
     //   continues its run.
@@ -229,8 +231,23 @@ public:
     // not Complete or it gave up. The caller posts it to the worker again.
     bool          reopen();
     bool          reopened() const { return reopened_.load( std::memory_order_acquire ); }
-    // The generator's history: the frames of its own output kept by
-    // material position (allocated with the job, per re-chase).
+    // QBX-504 (plan 61 M5, §3.2): THE GENERATOR'S HISTORY IS ITS OWN-OUTPUT
+    // RECORD - a twLiveOutputRecord in the MATERIAL domain, one per generator
+    // the job holds (re-chases first, then arriving generators), its storage
+    // allocated with the job. Index = material position; the generator's run
+    // is at the record's `frontier` (the slot's continuity: the next render
+    // continues there and appends what it rendered, O4), and `floor` is the
+    // first material still held - the start of the current run, or
+    // `frontier - cap` once the run is longer than the ring. A run that
+    // starts again elsewhere (its chase, a shrink the slot declines, an
+    // arriving generator's new run) is restartAt(): nothing below is
+    // readable. Written only by the join worker, inside this member's step
+    // (O3); read by material only (readMaterial(): outside [floor, frontier)
+    // is MISSING, O6). The seam assembly - the fade-in after missing material
+    // (rampFrom_), the crossfade from the old run (xOld_/xDone_) and the lag
+    // rendered last (glagDone_) - stays with the job (plan 61 N3).
+    // CAPACITY: at least kHistorySeconds of material, and never less than the
+    // job's buffer - how far back a grow can replay.
     static constexpr int kHistorySeconds = 1;
     std::uint32_t rechaseLag( std::size_t e ) const
     { return e < rechase_.size() ? rlag_[e].load( std::memory_order_acquire ) : 0u; }
@@ -242,7 +259,8 @@ public:
     // generator: in processors(), rendered in its chain by the worker) is
     // known by its index here. Its own output is kept, as a re-chase's is, in
     // a HISTORY by material position (the worker taps it after each render:
-    // twLiveRenderState::taps). A plan that moves its lag - a latent arm
+    // twLiveRenderState::taps; QBX-504: its own-output record, written by
+    // material position after each render). A plan that moves its lag - a latent arm
     // below a folder that arrives with an instrument, or a plugin's latency
     // raised in the arriving subtree - no longer cancels the job:
     // retargetArrival() hands the worker the new lag, and from its next block
@@ -250,8 +268,8 @@ public:
     // is rendered alone, continuing its run, and its chain gets the history's
     // block in its place (twLiveRenderState::subst) - a GROW plays the
     // difference again, crossfaded over fadeFrames from the old run's
-    // continuation (missing material is silence and fades in), a SHRINK
-    // renders through the difference. The job completes only once it is in
+    // continuation (material outside the record is missing: silence, then a
+    // fade-in), a SHRINK renders through the difference into the record. The job completes only once it is in
     // step, so the pump's render at the frontier continues its run.
     std::size_t   arrivals() const { return arr_.size(); }
     // The arriving generator `p`'s index, or -1.
@@ -291,6 +309,15 @@ public:
     std::uint64_t missingFrames()  const { return missingFrames_.load( std::memory_order_relaxed ); }
     // Every held generator renders in step with the job (worker-written).
     bool          inStep() const { return inStep_.load( std::memory_order_acquire ); }
+    // QBX-504, FOR GATES (read only while the worker is not inside a step):
+    // generator g's own-output record (g < rechases(): re-chase g; then
+    // arriving generator g - rechases()), null past the last, and the frames
+    // ever written into it.
+    std::size_t   generators() const { return hrec_.size(); }
+    const twLiveOutputRecord *historyForTest( std::size_t g ) const
+    { return g < hrec_.size() ? &hrec_[g] : nullptr; }
+    std::uint64_t historyWrittenForTest( std::size_t g ) const
+    { return g < hwritten_.size() ? hwritten_[g] : 0u; }
 
     // twLiveWorkerJob (the worker thread).
     bool     workerStep( const twLivePlan &plan ) override;
@@ -333,15 +360,17 @@ private:
     std::size_t                                   nTracks_ = 0;
     std::atomic<std::uint64_t> retargets_{ 0 };
 
-    // QBX-490 (worker-owned): per re-chase, whether the worker has rendered
-    // it (its chase), the material position its run has reached (the slot's
-    // continuity), the HISTORY - its output by material position, a ring of
-    // histCap_ frames per channel - from material histFrom_ on, and the
-    // seam's crossfade (the old run's material cursor, frames done).
-    // Allocated in the constructor (the pump's adoption).
+    // QBX-490 (worker-owned): per generator, whether the worker has rendered
+    // it (its chase); its HISTORY - QBX-504: its own-output record (hrec_,
+    // material domain, histCap_ frames per channel), whose frontier is the
+    // material its run has reached (the slot's continuity) and whose floor
+    // is the first material held; and the seam's assembly (the old run's
+    // material cursor and frames done, the fade-in's start). Allocated in
+    // the constructor (the pump's adoption).
     bool renderStep_( const twLivePlan &plan, bool &nap );
     void bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag,
                         length_t piece = 0 );
+    void writeHistory_( std::size_t e, const float *const *src, length_t n );
     void readHistory_( std::size_t e, offset_t mat, length_t n, float *dst, std::size_t stride,
                        bool ramp );
     // QBX-492: the arriving generators (worker state shares the vectors
@@ -370,12 +399,14 @@ private:
     bool heldBlock_( std::size_t g, const twLivePlan &plan, length_t n, float *out );
     std::vector<std::uint32_t>        glagDone_;   // per g: the lag the worker rendered last
     std::vector<char>                 chased_;
-    std::vector<offset_t>             mat_;
-    std::vector<offset_t>             histFrom_;
     std::vector<offset_t>             rampFrom_;   // fade in from here (missing history before it)
     std::vector<offset_t>             xOld_;       // the old run's material cursor in a seam
     std::vector<std::uint32_t>        xDone_;      // frames of the seam's crossfade done
-    std::vector<std::vector<float> >  hist_;
+    std::vector<std::vector<float> >  hist_;       // the records' storage (genCh_(g) x histCap_)
+    std::vector<twLiveOutputRecord>   hrec_;       // QBX-504: per g, its own-output record
+    std::vector<std::uint64_t>        hwritten_;   // per g, frames written into it (a gate)
+    std::vector<float *>              hptrs_;      // the material read's channel pointers
+    std::vector<const float *>        wptrs_;      // the write's channel pointers
     length_t                          histCap_ = 0;
     std::vector<float>                xscratch_;   // the old run's frames in a seam
     std::vector<float>                oscratch_;   // the block assembled from the history

@@ -110,12 +110,24 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         histCap_ = std::max<length_t>( cap_, (length_t)std::max( plan.sampleRate, 1 ) * kHistorySeconds );
         xscratch_.assign( widest * (std::size_t)block_, 0.0f );
         oscratch_.assign( widest * (std::size_t)block_, 0.0f );
+        hptrs_.assign( widest, nullptr );
+        wptrs_.assign( widest, nullptr );
+        // QBX-504 (plan 61 M5): each generator's history is its OWN-OUTPUT
+        // RECORD, in the MATERIAL domain, over storage allocated here.
         for( std::size_t g = 0; g < G; ++g )
             hist_.emplace_back( (std::size_t)genCh_( g ) * (std::size_t)histCap_, 0.0f );
+        hrec_.resize( G );
+        for( std::size_t g = 0; g < G; ++g ) {
+            twLiveOutputRecord &h = hrec_[g];
+            h.key      = (std::uint64_t)(std::uintptr_t)genProc_( g );
+            h.domain   = twLiveOutputRecord::Domain::Material;
+            h.channels = genCh_( g );
+            h.cap      = (std::size_t)histCap_;
+            h.buf      = hist_[g].data();
+        }
     }
     chased_.assign( G, 0 );
-    mat_.assign( G, 0 );
-    histFrom_.assign( G, 0 );
+    hwritten_.assign( G, 0 );
     rampFrom_.assign( G, kNoRamp );
     xOld_.assign( G, -1 );
     xDone_.assign( G, 0u );
@@ -276,27 +288,31 @@ void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t 
                                 length_t piece )
 {
     audio::twPluginSlotProcessor *proc = genProc_( e );
-    const idx_t gch = genCh_( e );
+    twLiveOutputRecord &h = hrec_[e];
     const std::size_t B   = (std::size_t)rstride_;
-    const std::size_t cap = (std::size_t)histCap_;
     const offset_t    P   = (offset_t)std::min<length_t>( piece > 0 ? piece : block_, rstride_ );
-    while( mat_[e] < to ) {
-        const length_t k = (length_t)std::min<offset_t>( P, to - mat_[e] );
+    // The run is at the record's frontier: each render continues it and
+    // appends at the frontier, the material it rendered (O4).
+    while( h.frontier < to ) {
+        const length_t k = (length_t)std::min<offset_t>( P, to - h.frontier );
         const std::size_t ch = rptrs_.size();
-        for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * B;
-        std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
-        proc->render( nullptr, rptrs_.data(), k, mat_[e] + (offset_t)lag, /*positional=*/true,
-                      plan.sampleRate, nullptr, nullptr, 0, nullptr, 0, lag );
-        for( idx_t c = 0; c < gch; ++c ) {
-            const float *src = rscratch_.data() + (std::size_t)c * B;
-            float *ring = hist_[e].data() + (std::size_t)c * cap;
-            const std::size_t at    = (std::size_t)( mat_[e] % (offset_t)cap );
-            const std::size_t first = std::min<std::size_t>( (std::size_t)k, cap - at );
-            std::copy( src, src + first, ring + at );
-            if( first < (std::size_t)k ) std::copy( src + first, src + k, ring );
+        for( std::size_t c = 0; c < ch; ++c ) {
+            rptrs_[c] = rscratch_.data() + c * B;
+            wptrs_[c] = rptrs_[c];
         }
-        mat_[e] += (offset_t)k;
+        std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
+        proc->render( nullptr, rptrs_.data(), k, h.frontier + (offset_t)lag, /*positional=*/true,
+                      plan.sampleRate, nullptr, nullptr, 0, nullptr, 0, lag );
+        writeHistory_( e, wptrs_.data(), k );
     }
+}
+
+// QBX-504: THE HISTORY'S ONE WRITE - `n` frames of generator e's own output,
+// the material at its record's frontier (worker thread, the job's member).
+void twLiveJoin::writeHistory_( std::size_t e, const float *const *src, length_t n )
+{
+    hrec_[e].write( src, genCh_( e ), n );
+    hwritten_[e] += (std::uint64_t)n;
 }
 
 // QBX-490: material [m0, m0 + n) of re-chase `e` from its history. Material
@@ -307,24 +323,19 @@ void twLiveJoin::readHistory_( std::size_t e, offset_t m0, length_t n, float *ds
                                bool ramp )
 {
     const idx_t gch = genCh_( e );
-    const std::size_t cap   = (std::size_t)histCap_;
-    const offset_t    floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
-    std::uint64_t missing = 0;
-    for( idx_t c = 0; c < gch; ++c ) {
-        const float *ring = hist_[e].data() + (std::size_t)c * cap;
-        float *d = dst + (std::size_t)c * stride;
-        for( length_t i = 0; i < n; ++i ) {
-            const offset_t m = m0 + (offset_t)i;
-            if( m < floor || m >= mat_[e] ) {
-                d[i] = 0.0f;
-                if( c == 0 ) ++missing;
-                continue;
+    for( idx_t c = 0; c < gch; ++c ) hptrs_[(std::size_t)c] = dst + (std::size_t)c * stride;
+    // The record's material read (O6): a frame outside [floor, frontier) is
+    // MISSING - silence, counted. The fade-in after such a hole is the
+    // job's seam assembly (rampFrom_), not the record's (plan 61 N3).
+    const std::uint64_t missing = (std::uint64_t)hrec_[e].readMaterial( m0, n, hptrs_.data(), gch );
+    if( ramp && rampFrom_[e] != kNoRamp && fade_ > 0 ) {
+        const offset_t r0 = rampFrom_[e];
+        for( idx_t c = 0; c < gch; ++c ) {
+            float *d = hptrs_[(std::size_t)c];
+            for( length_t i = 0; i < n; ++i ) {
+                const offset_t m = m0 + (offset_t)i;
+                if( m >= r0 && m - r0 < (offset_t)fade_ ) d[i] *= (float)( m - r0 ) / (float)fade_;
             }
-            float v = ring[(std::size_t)( m % (offset_t)cap )];
-            if( ramp && rampFrom_[e] != kNoRamp && m >= rampFrom_[e] && fade_ > 0 &&
-                m - rampFrom_[e] < (offset_t)fade_ )
-                v *= (float)( m - rampFrom_[e] ) / (float)fade_;
-            d[i] = v;
         }
     }
     if( ramp && missing ) missingFrames_.fetch_add( missing, std::memory_order_relaxed );
@@ -348,8 +359,7 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
         // chase and the pre-roll are made HERE, at the lag the job
         // holds now - a retarget before the chase costs nothing.
         chased_[e]   = 1;
-        mat_[e]      = need0;
-        histFrom_[e] = need0;
+        hrec_[e].restartAt( need0 );
         glagDone_[e] = lag;
     } else if( lag != glagDone_[e] ) {
         // QBX-488: A RETARGET that SHRANK the lag (D moved back): the
@@ -365,17 +375,17 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
         if( lag > glagDone_[e] ) {
             xOld_[e]  = pos_ - (offset_t)glagDone_[e];
             xDone_[e] = 0;
-            const offset_t floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
+            const offset_t floor = hrec_[e].floor;
             rampFrom_[e] = need0 < floor ? floor : kNoRamp;
             regrows_.fetch_add( 1, std::memory_order_relaxed );
             TW_LOGD( "playback", "[live] join: a held generator's lag grew %u -> %u at %lld; it "
                      "holds its run and plays %lld frames again from its history",
                      (unsigned)glagDone_[e], (unsigned)lag, (long long)pos_,
-                     (long long)( mat_[e] - need0 ) );
+                     (long long)( hrec_[e].frontier - need0 ) );
         }
         glagDone_[e] = lag;
     }
-    if( need0 > mat_[e] ) {
+    if( need0 > hrec_[e].frontier ) {
         // QBX-503 (plan 61 A5, `rechase-shrink-skipped-material-kept`): A
         // SHRINK'S SKIPPED RANGE KEEPS ITS MATERIAL. Within the live
         // catch-up's bound (catchUpLive()'s own test: the slot's run ends
@@ -389,14 +399,14 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
         // history. Beyond the bound (the slot declines), as before: the
         // history starts again at need0 (below it is MISSING: silence and a
         // fade-in) and the slot's own rule repositions it at the block.
-        if( proc->catchUpLiveAccepts( pos_, plan.sampleRate, lag, (length_t)( need0 - mat_[e] ) ) ) {
+        if( proc->catchUpLiveAccepts( pos_, plan.sampleRate, lag,
+                                      (length_t)( need0 - hrec_[e].frontier ) ) ) {
             bringForward_( e, plan, need0, lag, audio::twPluginSlotProcessor::kChunkFrames );
         } else {
-            histFrom_[e] = need0;
-            mat_[e]      = need0;
+            hrec_[e].restartAt( need0 );
         }
     }
-    const offset_t matBefore = mat_[e];
+    const offset_t matBefore = hrec_[e].frontier;
     // The seam's old run reads ahead of the new one.
     const bool     seam = xOld_[e] >= 0 && xDone_[e] < fade_;
     const length_t xk   = seam ? (length_t)std::min<std::uint64_t>( (std::uint64_t)n,
@@ -424,7 +434,7 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
         if( xDone_[e] >= fade_ ) xOld_[e] = -1;
     }
     // In step once its run is where the next block reads.
-    return !( mat_[e] != pos_ + (offset_t)n - (offset_t)lag || xOld_[e] >= 0 );
+    return !( hrec_[e].frontier != pos_ + (offset_t)n - (offset_t)lag || xOld_[e] >= 0 );
 }
 
 bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
@@ -557,8 +567,7 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
                     // lag's material, whose history is empty (missing); not
                     // rendered at all: its first render below is its chase.
                     chased_[g] = 1;
-                    mat_[g]      = from_ < want_ ? pos_ - (offset_t)glagDone_[g] : pos_ - (offset_t)lag;
-                    histFrom_[g] = mat_[g];
+                    hrec_[g].restartAt( from_ < want_ ? pos_ - (offset_t)glagDone_[g] : pos_ - (offset_t)lag );
                     if( from_ >= want_ ) glagDone_[g] = lag;
                 }
                 TW_LOGD( "playback", "[live] join: an arriving generator's lag moved %u -> %u at %lld; "
@@ -602,16 +611,13 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
             if( held_[a] || tap.track < 0 || !tap.hit ) continue;
             const std::size_t g   = R + a;
             const offset_t    m0  = pos_ - (offset_t)glagDone_[g];
-            const std::size_t cap = (std::size_t)histCap_;
-            if( !chased_[g] || mat_[g] != m0 ) histFrom_[g] = m0;   // a new run
+            // A new run starts the record again at its material (O4: the
+            // range it did not render is not readable).
+            if( !chased_[g] || hrec_[g].frontier != m0 ) hrec_[g].restartAt( m0 );
             chased_[g] = 1;
-            for( idx_t c = 0; c < arr_[a].channels; ++c ) {
-                const float *src  = abuf_[a].data() + (std::size_t)c * (std::size_t)B;
-                float       *ring = hist_[g].data() + (std::size_t)c * cap;
-                for( length_t i = 0; i < n; ++i )
-                    ring[(std::size_t)( ( m0 + (offset_t)i ) % (offset_t)cap )] = src[i];
-            }
-            mat_[g] = m0 + (offset_t)n;
+            for( idx_t c = 0; c < arr_[a].channels; ++c )
+                wptrs_[(std::size_t)c] = abuf_[a].data() + (std::size_t)c * (std::size_t)B;
+            writeHistory_( g, wptrs_.data(), n );
         }
 
     // QBX-482 (playback inv. 33): the re-chased staying generators, each
