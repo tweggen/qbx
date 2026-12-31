@@ -2678,7 +2678,10 @@ Invariants:
     (`twLivePlan::DelayLine` = a stream record and its tap,
     `twLiveStreamTap`), and the generator history the job keeps of a held
     generator is a MATERIAL record (M5, QBX-504: inv. 36 (b)); the
-    rendered-ahead buffers follow in M6. A record is written only
+    rendered-ahead buffers are STREAM records (M6, QBX-505: the join's
+    root and re-chase records, inv. 29 and 33, and the tail's, inv. 22),
+    read on another thread through the bounds their writer publishes
+    (`readAhead()`). A record is written only
     by its node's owner - the party that renders the track: the pump for a
     track `mayRender()` gives it (inv. 43), the tail or join worker for its
     job's members - inside `twlive::renderLiveTrack()`, and read only below
