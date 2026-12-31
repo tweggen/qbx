@@ -392,6 +392,9 @@ bool twLiveTail::claimForHandBack()
     if( seekHold_.load( std::memory_order_seq_cst ) ) return state() == State::Cancelled;
     // QBX-487: and a wrap the pump sees coming, likewise.
     if( wrapHold_.load( std::memory_order_seq_cst ) ) return state() == State::Cancelled;
+    // QBX-506 (plan 61 M7): only a DEPARTING member goes to the freeze side
+    // through the claim; any other direction is the pump's to take back.
+    if( direction() != twLiveDirection::Departing ) return state() == State::Cancelled;
     int expect = (int)State::Complete;
     state_.compare_exchange_strong( expect, (int)State::Released, std::memory_order_seq_cst );
     const State s = state();
@@ -597,6 +600,18 @@ bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
     preMask_.assign( plan->tracks.size(), 0 );
     for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti )
         preMask_[ti] = plan->isTailMember( (int)ti ) ? 1 : 0;
+    // QBX-506 (plan 61 M7): THE MEMBER'S FIELDS. The resources it holds are
+    // the masked tracks' processors; it is released at `start`; and the
+    // hand-off is its DIRECTION CHANGE - the members leave the pump for the
+    // freeze side, which only a Departing member reaches (claimForHandBack()).
+    res_.clear();
+    for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti )
+        if( preMask_[ti] )
+            for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan->tracks[ti].inserts )
+                if( sp ) res_.push_back( sp.get() );
+    setRelease( start );
+    setDeadline( start );
+    setDirection( twLiveDirection::Departing );
     rerun_ = reposition;
     if( reposition ) restarts_.fetch_add( 1, std::memory_order_relaxed );
     // The masked tracks' frozen-input state goes with them (the slots line
@@ -664,6 +679,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
         silenceEnd_.store( false, std::memory_order_relaxed );
         written_.store( 0, std::memory_order_release );
         rec_.restartAt( to );   // QBX-505: a new run of the record, at `to`
+        setRelease( to );       // QBX-506: released again there
         start_.store( to, std::memory_order_release );
         int expect = (int)State::Restart;
         if( !state_.compare_exchange_strong( expect, (int)State::Running, std::memory_order_seq_cst ) )

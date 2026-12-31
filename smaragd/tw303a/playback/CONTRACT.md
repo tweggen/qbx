@@ -979,6 +979,10 @@ Invariants:
       arriving track's chase off the pump's critical path is the same shape
       run the other way - a job the pump posts at a block boundary, rendered
       ahead into a buffer the pump plays, the processors handed back.
+      DONE (QBX-506, plan 61 M7): the tail is the DEPARTING member of the one
+      live worker job (inv. 29's job rule, twlivejob.h), the tail worker's
+      instance holding it alone; only a Departing member is claimed for the
+      freeze side (`claimForHandBack()`).
     Gates: `playback_test` "QBX-454" (deterministic, the worker stepped on the
     test thread, QBX-453's virtual device clock): (1) the RT's output through
     the hand-back BIT-IDENTICAL to the pump rendering the departing member
@@ -1218,10 +1222,95 @@ Invariants:
     SWEPT (QBX-498): not in the sweep (no D-only flip: the fixture's plans
     carry no backing delay): `live_*` only.
 
-29. AN ARRIVING TRACK'S CHASE RUNS ON THE PUMP'S JOIN WORKER, AND ONLY THE
-    ARRIVING TRACK WAITS (QBX-460; the author's `live-heavy-chase-off-
-    critical-path`). After QBX-453 a kept arrival's chase - reset, chase and up
-    to 4 s of pre-roll (QBX-443's `chaseLive()` at adoption, or inv. 24's chain
+29. ONE LIVE WORKER JOB: WORK OFF THE PUMP'S CRITICAL PATH IS A MEMBER OF A
+    `twLiveJob`, AND EACH MEMBER HAS A DIRECTION (QBX-506, plan 61 M7, §3.3
+    and §3.6; this consolidates invs. 29, 31 and 33-36, which keep their
+    numbers below as the rows' detail). What the pump hands its workers to
+    render ahead of the clock - an arriving track's chase, a staying
+    generator's re-chase, a departing track's hand-back tail - is a MEMBER of
+    one job type, `twLiveJob` (twlivejob.h). Every member carries, as
+    explicit fields, its DIRECTION, its RELEASE position (where the pump
+    handed it over: an arrival's or a re-chase's `want`, a tail's start, moved
+    by a restart), its DEADLINE (O9's, inv. 41, for ACCOUNTING ONLY, never for
+    picking: an arrival's is `want`, a re-chase's the end of inv. 33's bound
+    as the job controls it - `want` plus the margin's blocks - and a tail's
+    the pump's read position) and the RESOURCES it holds (the processors it
+    renders).
+      THE RULE. From its release to its hand-back a member's processors are
+      its job's alone (inv. 38's Join or Tail owner; inv. 43: the pump renders,
+      repositions, pre-rolls and carries none of them); it renders ahead into
+      a record the pump plays (invs. 44-46) and never pulls an input; the
+      pump never waits for a worker's lock (inv. 40); late, it gives up only
+      what the overload order allows (inv. 42).
+      THE DIRECTION TABLE.
+        Arriving   chase, pre-roll and render ahead from `want`; handed BACK
+                   TO THE PUMP at its frontier, late when the pump is past it
+                   (`twLiveJoin`; the ARRIVING row below, and A SECOND
+                   ARRIVAL).
+        Re-chased  a staying generator rendered alone, substituted into the
+                   pump's chain; it fades out and back in, then is handed back
+                   to the pump (`twLiveJoin` with re-chases; inv. 33, 36 (b)).
+        Departing  render ahead from the hand-off up to the 4 s cap or
+                   silence; handed TO THE FREEZE SIDE through the monitor's
+                   claim (`twLiveTail`; inv. 22, its seek and wrap rows 31 and
+                   34). Only a Departing member is ever claimed: the hand-off
+                   is its direction change, and a member of any other
+                   direction refuses the claim (`claimForHandBack()`).
+      A CHANGE OF DIRECTION (a disarm of a track a job still renders part
+      of, inv. 35/36): the part moves from the join worker's instance to the
+      tail worker's by PASSING ITS RECORDS (`attachJoin()`, QBX-505's
+      hand-over), and at the job's frontier the processors go to the tail,
+      which continues their runs: the part is never rendered by both and
+      never chased again.
+      TWO WORKER THREADS, ONE INSTANCE EACH (plan 61 A7; the author's
+      option A, 2026-12-31): the join worker's instance holds the Arriving
+      and Re-chased members, handed in through its slot (A SECOND ARRIVAL);
+      the tail worker's holds the one Departing member, built at the
+      hand-off and re-posted as the same object around a restart, and steps
+      it whatever its state, its answer the job's. So a tail is never queued
+      behind a chase.
+      THE PICK RULE (M3's, plan 61 §3.6, unchanged): among an instance's
+      ready members, the class first by O10 - Departing, then Re-chased, then
+      Arriving - and ROUND-ROBIN within a class, one step each; a member that
+      only naps ahead of the pump gives its turn to the next.
+      THE CAPACITY-MISS ACCOUNT (the counter plan 61 M9's entry criterion
+      reads; the author's definition, 2026-12-31). Each step a worker runs
+      STAMPS every other member of its instance that was ready meanwhile and
+      shares none of its resources (`disjointSteps()`). The PUMP counts late
+      frames at its late points - an arrival or a re-chase first heard past
+      its deadline (by that much), a join handed back past its frontier (by
+      that much, unless first heard there), a tail's run-out or starved block
+      (the block) - as a CAPACITY miss when the late member was stamped (ready,
+      its resources free, while its worker ran a member it shares nothing
+      with: a second worker could have run it), else as a RESOURCE miss
+      (`jobCapacityMissFrames()`, `jobResourceMissFrames()`, `jobLateEvents()`;
+      describe()'s `jobCapacityMisses=` / `jobResourceMisses=`). A tail's
+      WAIT is not a late point: it is the pump waiting with a block still
+      queued, before the deadline (inv. 41). Under one instance per worker a
+      capacity miss is always WITHIN ONE WORKER (two members of the join
+      worker's instance); the tail worker's instance holds one member, so a
+      tail's misses are resource misses by construction. Diagnostics, as
+      every per-job counter (inv. 41): never summed as the oracle.
+      Gates: `playback_test` "QBX-506" (twLiveJob on its own: (P) the pick
+      order, (S) the stamp - ready and disjoint only, (A) the account's
+      split, (F) the tail worker's one-member instance), "QBX-501" (0) a
+      capacity miss (B ready while the worker ran A's chase) and (6) a
+      resource miss with none of capacity (A alone in its job); QBX-488's
+      "each processor is chased ONCE" holds the direction change (plan 61
+      M7's arm (a), the hand-over forgetting the run, fails it), and the
+      sweep's `released.*` / `takenback.*` cells and the `live_handback_*`
+      qxa cases the claim (arm (b), a tail left Arriving, leaves them
+      unreached and failing). The sweep's log is byte for byte M6's.
+      NOT COVERED: the deadline of a re-chase is the bound's fixed part, not
+      its chase (the member's own work, which O10 sheds); the late points are
+      the pump's existing ones, so a frame late inside a tail's join part
+      (`joinGapFrames()`, counted on the tail's renderer) is not in the
+      account; chosen triples of the sweep and a threaded subset under load,
+      run continuously, are QBX-536.
+    THE ARRIVING ROW - AN ARRIVING TRACK'S CHASE RUNS ON THE PUMP'S JOIN
+    WORKER, AND ONLY THE ARRIVING TRACK WAITS (QBX-460; the author's
+    `live-heavy-chase-off-critical-path`). After QBX-453 a kept arrival's
+    chase - reset, chase and up to 4 s of pre-roll (QBX-443's `chaseLive()` at adoption, or inv. 24's chain
     pre-roll) - still ran on the pump thread, so the WHOLE live lane went
     without for as long as it took: with QBX-453's 20x fixture one counted
     chase miss of 8192 frames, the staying track and the RT silent for it;
@@ -1229,9 +1318,9 @@ Invariants:
     So it runs the way QBX-454's design S runs a tail, for an arrival:
       THE JOIN. On a kept reposition while playing (`applyReposition()`, the
       call that adopts the plan) `decideJoin()` hands the ARRIVING tracks to
-      the pump's JOIN WORKER - a second `twLiveTailWorker`, whose job is now a
-      `twLiveWorkerJob` (the tail is the other kind), so neither job cancels
-      the other. A track is the join's when none of its processors was
+      the pump's JOIN WORKER - a second `twLiveTailWorker`, running the join
+      worker's `twLiveJob` (the tail worker runs the other instance), so
+      neither job cancels the other. A track is the join's when none of its processors was
       rendered by the pump under the plan before (inv. 24's arrival test), it
       pulls no input (a device stream is the pump's alone), it is not the
       output nor the tail's, and every live child of it is the join's too: the
@@ -1349,7 +1438,8 @@ Invariants:
       crossfades it: `pump.steady.arm` passes).
       A SECOND ARRIVAL JOINS THE RUNNING JOIN (QBX-501, plan 61 M3, §3.5;
       the author's A6 option (ii) for a cancelled member's tracks). The join
-      worker's job (`twLiveJoinJob`, twlivejoin.h) holds up to 16 MEMBERS,
+      worker's job (the join worker's `twLiveJob`, twlivejob.h;
+      `twLiveJoinJob` until QBX-506) holds up to 16 MEMBERS,
       each a `twLiveJoin` with its own state (Pending -> Running -> Complete
       or Cancelled), buffer, frontier, owner-table job id and hand-back. An
       arrival (or a re-chase, inv. 33) on a kept adoption while a job runs
@@ -1531,7 +1621,11 @@ Invariants:
 31. A SEEK OR A WRAP RESTARTS A HAND-BACK TAIL WHILE THE WORKER HOLDS ITS
     MEMBERS (QBX-481, inv. 22's CANCELLATION as amended; the author's scope
     addition of 2026-12-19: "so the departing track keeps sounding through
-    the page latency"). A seek or a loop wrap inside the pre-render used to
+    the page latency").
+    (Since QBX-506, plan 61 M7: the DEPARTING row of inv. 29's job rule,
+    its seek and wrap before the claim. Kept under its number for the
+    references.)
+    A seek or a loop wrap inside the pre-render used to
     cancel the tail, so the departing track was SILENT at the new position
     until its re-summed page landed. That was 38912 frames at a page parked
     for 800 ms, and with a wrap the note's onset after the wrap was lost
@@ -1653,7 +1747,10 @@ Invariants:
 
 33. A STAYING GENERATOR WHOSE MAPPING MOVED IS RE-CHASED ON THE JOIN WORKER,
     AND ONLY THAT TRACK WAITS (QBX-482; the author's `live-rechase-of-
-    staying-track-on-join-worker`). Inv. 29 took an ARRIVING track's chase off
+    staying-track-on-join-worker`).
+    (Since QBX-506, plan 61 M7: the RE-CHASED row of inv. 29's job rule.
+    Kept under its number for the references.)
+    Inv. 29 took an ARRIVING track's chase off
     the pump; a STAYING one whose lag moved on a kept run (D 0 <-> 4800 when
     another member arms or disarms a latent effect: a folder instrument's
     lag is D minus its own path) was still chased by QBX-443's `chaseLive()`
@@ -1824,7 +1921,11 @@ Invariants:
 34. A SEEK OR A WRAP INSIDE A HAND-BACK TAIL COSTS THE DEPARTING TRACK
     NOTHING, BEFORE THE CLAIM OR AFTER IT (QBX-485; the author's
     `seek-inside-handback-no-gap` and `seek-after-handback-claim-takes-tail-
-    back`, 2026-12-21). Inv. 31 restarted the tail on the WORKER, so the
+    back`, 2026-12-21).
+    (Since QBX-506, plan 61 M7: the DEPARTING row of inv. 29's job rule,
+    its seek and wrap on either side of the claim. Kept under its number
+    for the references.)
+    Inv. 31 restarted the tail on the WORKER, so the
     departing track came in 2048 - 3072 frames late at the new position,
     faded; and a seek after the monitor's CLAIM ended the tail, the track
     silent until its re-summed page (38912 frames with the page parked 800
@@ -2036,7 +2137,11 @@ Invariants:
 
 35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
     THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO
-    REPUBLISH WHILE A JOB RUNS WAITS FOR THE WORKER (QBX-486). Inv. 33's
+    REPUBLISH WHILE A JOB RUNS WAITS FOR THE WORKER (QBX-486).
+    (Since QBX-506, plan 61 M7: inv. 29's A CHANGE OF DIRECTION, Re-chased
+    to Departing, while the worker is inside a block. Kept under its number
+    for the references.)
+    Inv. 33's
     deferral had no gate (QBX-482's S6 passed everything): a synchronous
     harness steps the pump and its workers one after another, so the pump
     never decides while the worker is INSIDE a block - the only time the
@@ -2133,7 +2238,11 @@ Invariants:
 36. A DISARM OF A TRACK THE JOIN WORKER STILL RENDERS PART OF HANDS THE
     JOB'S BUFFER TO THE TAIL; THE JOB IS NOT CANCELLED (QBX-488; the
     author's `disarm-mid-rechase-hands-join-buffer-to-tail`, the O1 of
-    QBX-486's report). "Part" is a generator the job re-chases (inv. 33) or
+    QBX-486's report).
+    (Since QBX-506, plan 61 M7: inv. 29's A CHANGE OF DIRECTION, Arriving
+    or Re-chased to Departing, the part passed to the tail worker's instance
+    by its records. Kept under its number for the references.)
+    "Part" is a generator the job re-chases (inv. 33) or
     a track the job brings in (inv. 29). Inv. 35 cancelled the job there. The
     tail worker then had to chase the generator again at the tail's first
     block, found nothing published and ran out, and the departing track, its

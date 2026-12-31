@@ -3,6 +3,7 @@
 
 #include "tw/core/twtypes.h"
 #include "tw/devices/precise_waiter.h"
+#include "tw/playback/twlivejob.h"
 #include "tw/playback/twliverecord.h"
 #include "tw/playback/twliverender.h"
 
@@ -16,29 +17,12 @@
 class twLivePlan;
 class twLiveJoin;
 
-// A JOB FOR THE PUMP'S WORKER (QBX-454's twLiveTailWorker; QBX-460 added the
-// second kind). The worker renders it block by block on its own thread until
-// workerStep() says there is nothing more to do, then lets go of it and of the
-// plan it was posted with. Two kinds today: the hand-back TAIL (twLiveTail,
-// below) and the arriving tracks' JOIN (twlivejoin.h).
-class twLiveWorkerJob {
-public:
-    virtual ~twLiveWorkerJob() = default;
-    // WORKER THREAD: the next block of `plan` (the plan the job was posted
-    // with). False when there is nothing more to do.
-    virtual bool workerStep( const twLivePlan &plan ) = 0;
-    // Still wants blocks (stepForTest()'s stop test).
-    virtual bool workerActive() const = 0;
-    // Done with the processors and with rendering.
-    virtual bool workerFinished() const = 0;
-    // ANY THREAD: stop at the next block.
-    virtual void workerCancel() = 0;
-    // A monotone count of the work done, so a step that did none is seen.
-    virtual std::uint64_t workerProgress() const = 0;
-};
-
 // THE PRE-RENDERED HAND-BACK TAIL (QBX-454, design S; playback inv. 22; the
-// author's handback-tail-is-pre-rendered-no-second-renderer).
+// author's handback-tail-is-pre-rendered-no-second-renderer). Since QBX-506
+// (plan 61 M7) the DEPARTING member of a twLiveJob (twlivejob.h): the tail
+// worker's instance holds it alone, its direction is set to Departing at the
+// hand-off, and only a Departing member is handed to the freeze side through
+// the monitor's claim (claimForHandBack()).
 //
 // During a disarm while playing, the departing members used to be rendered by
 // the pump as the tail WHILE the freeze path re-froze the same instances: each
@@ -129,7 +113,7 @@ public:
 //                          the old buffer, which nobody renders, is complete
 //                          again and the monitor hands the members back once
 //                          more. Only with no position named.
-class twLiveTail final : public twLiveWorkerJob {
+class twLiveTail final : public twLiveJobMember {
 public:
     enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3,
                              Released = 4, Restart = 5 };
@@ -147,17 +131,18 @@ public:
     twLiveTail( const twLiveTail & )            = delete;
     twLiveTail &operator=( const twLiveTail & ) = delete;
 
-    // twLiveWorkerJob.
-    bool workerStep( const twLivePlan &plan ) override { return renderBlock( plan ); }
-    bool workerActive() const override
+    // twLiveJobMember (QBX-506): the tail worker's instance steps it alone,
+    // whatever its state (memberStep() is renderBlock(); it never naps).
+    bool memberReady() const override
     {
         const State s = state();
         return s == State::Running ||
                ( s == State::Restart && restartTo_.load( std::memory_order_acquire ) >= 0 );
     }
-    bool workerFinished() const override { return finished(); }
-    void workerCancel() override { cancel(); }
-    std::uint64_t workerProgress() const override
+    bool memberStep( const twLivePlan &plan, bool & ) override { return renderBlock( plan ); }
+    bool memberFinished() const override { return finished(); }
+    void memberCancel() override { cancel(); }
+    std::uint64_t memberProgress() const override
     { return (std::uint64_t)written() + preFrames_.load( std::memory_order_relaxed ); }
 
     State    state() const { return (State)state_.load( std::memory_order_acquire ); }
@@ -332,7 +317,8 @@ public:
     // QBX-486/488, 2 blocks more than QBX-482's own re-chase).
     static constexpr int kJoinAheadBlocks = 3;
     // PUMP THREAD: the block of the tail the pump plays now (tailBlockAt()).
-    void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); }
+    // QBX-506: it is also the tail's DEADLINE (O9's, accounting only).
+    void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); setDeadline( pos ); }
     // ANY THREAD (QBX-527): that block's position, -1 before the pump played
     // one. The Closure hand-back reads it to find where the plan without the
     // departing members will read their frozen roots (SLiveMonitor).
@@ -549,12 +535,11 @@ private:
 // - which is why only processors the pump has handed it (a tail's masked
 // tracks) are ever rendered here, and never one the pump renders.
 //
-// Reused by QBX-460 (an arriving track's chase off the pump's critical path,
-// twlivejoin.h): the same shape run the other way - a job the pump posts,
-// rendered here ahead of the clock into a buffer the pump plays, with the
-// processors handed back at a block boundary. A job is a twLiveWorkerJob; the
-// pump runs one worker for its tails and one for its joins, so neither job
-// ever cancels the other.
+// It runs a twLiveJob (twlivejob.h; QBX-506, plan 61 M7): the pump runs TWO of
+// these workers, one whose instance holds the hand-back tail (the Departing
+// member) and one whose instance holds the arrivals and re-chases (the join's
+// members), so neither job ever cancels the other, and a tail is never
+// queued behind a chase (plan 61 A7). A job is posted as a twLiveWorkerJob.
 class twLiveTailWorker {
 public:
     twLiveTailWorker() = default;

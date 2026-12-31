@@ -365,6 +365,16 @@ public:
     // bound's first term, at most 1). TEST: the members the pump holds, the
     // claims the worker made, and the reads of a member's buffer while that
     // member was still running and not reopened (a defect: 0).
+    // QBX-506 (plan 61 M7, §3.6; playback inv. 29's job rule): THE
+    // CAPACITY-MISS ACCOUNT M9's entry criterion reads. Late frames counted
+    // at the pump's late points (an arrival or re-chase first heard past its
+    // deadline, a join handed back past its frontier, a tail's run-out),
+    // split by twLiveJob's stamp: a CAPACITY miss when the late member was
+    // ready while its worker ran a member sharing none of its resources,
+    // else a RESOURCE miss; and the late points that counted.
+    std::uint64_t jobCapacityMissFrames() const { return missAcct_.capacity.load( std::memory_order_relaxed ); }
+    std::uint64_t jobResourceMissFrames() const { return missAcct_.resource.load( std::memory_order_relaxed ); }
+    std::uint64_t jobLateEvents() const         { return missAcct_.events.load( std::memory_order_relaxed ); }
     std::uint64_t joinHandIns() const   { return joinHandIns_.load( std::memory_order_relaxed ); }
     std::uint64_t joinCombines() const  { return joinCombines_.load( std::memory_order_relaxed ); }
     std::uint64_t joinTakeOvers() const { return joinTakeOvers_.load( std::memory_order_relaxed ); }
@@ -656,6 +666,15 @@ private:
     // of it (then it plays none of it any more). The worker, started and
     // joined with the pump.
     std::shared_ptr<twLiveTail>   tailLive_;
+    // QBX-506 (plan 61 M7): the tail worker's twLiveJob - the tail as its one
+    // (Departing) member, built at the hand-off and re-posted as the same
+    // object around a restart (postTail_()).
+    std::shared_ptr<twLiveJob>    tailWorkJob_;
+    void postTail_( std::shared_ptr<const twLivePlan> plan );
+    // QBX-506: the lane's capacity-miss account (twLiveJob::MissAccount),
+    // fed at the pump's late points.
+    twLiveJob::MissAccount        missAcct_;
+    void noteJobLate_( const twLiveJobMember &m, std::int64_t frames );
     std::vector<float>            tailScratch_;
     std::vector<const float *>    tailPtrs_;
     bool                          tailExhausted_ = false;
@@ -766,14 +785,14 @@ private:
         std::vector<char>                 rechTaken;
         bool live() const { return join && !done; }
     };
-    static constexpr std::size_t kJoinMembers = twLiveJoinJob::kMaxMembers;
+    static constexpr std::size_t kJoinMembers = twLiveJob::kMaxMembers;
     std::array<JoinMember, kJoinMembers> jm_;
     // The job posted to the join worker (its members are jm_'s that are not
     // cancelled), and per held-plan track the member that masks it (-1) and
     // the member's plan track it is (-1 = none); per held-plan track the
     // fade-in still owed after a hand-back (fadeFrames = none); joinTmp_:
     // decideJoin()'s per-track scratch.
-    std::shared_ptr<twLiveJoinJob>    jjob_;
+    std::shared_ptr<twLiveJob>        jjob_;
     std::vector<int>                  joinOf_;
     std::vector<int>                  joinMapHeld_;
     std::size_t                       joinScratchStride_ = 0;

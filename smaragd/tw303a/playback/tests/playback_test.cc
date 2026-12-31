@@ -18,6 +18,7 @@
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivepump.h"
 #include "tw/playback/twlivejoin.h"
+#include "tw/playback/twlivejob.h"
 #include "tw/playback/twlivering.h"
 #include "tw/playback/twmetronome.h"
 #include "tw/devices/capture_backend.h"
@@ -837,6 +838,101 @@ private:
     std::size_t               peak_    = 0;
 };
 
+// QBX-506 (plan 61 M7, §3.3, §3.6; playback inv. 29's job rule): THE ONE
+// LIVE WORKER JOB, on its own, with members that only count their steps.
+//   (P) THE PICK RULE: Departing, then Re-chased, then Arriving; round-robin
+//       within a class; a member that naps gives its turn to the next.
+//   (S) THE CAPACITY STAMP: a step stamps every OTHER ready member that
+//       shares no resource with the one run - not one that shares one, not
+//       one that is not ready.
+//   (A) THE ACCOUNT: a stamped member's late frames are a capacity miss, an
+//       unstamped one's a resource miss; 0 frames count nothing.
+//   (F) THE TAIL WORKER'S INSTANCE: its one member is stepped whatever its
+//       state, and its answer is the job's.
+static void runQbx506Job()
+{
+    printf("\n=== QBX-506: one live worker job (twLiveJob) ===\n");
+    struct M : twLiveJobMember {
+        int id; bool ready = true, napping = false, done = false; bool more = true;
+        std::vector<int> *log;
+        M(int i, twLiveDirection d, std::vector<const audio::twPluginSlotProcessor *> r,
+          std::vector<int> *l) : id(i), log(l) { setDirection(d); res_ = std::move(r); }
+        bool memberReady() const override { return ready && !done; }
+        bool memberStep(const twLivePlan &, bool &nap) override
+        { log->push_back(id); nap = napping; return more; }
+        bool memberFinished() const override { return done; }
+        void memberCancel() override { done = true; }
+        std::uint64_t memberProgress() const override { return (std::uint64_t)log->size(); }
+    };
+    // Distinct addresses stand for processors (never dereferenced).
+    static char procs[4];
+    const auto *p0 = reinterpret_cast<const audio::twPluginSlotProcessor *>(&procs[0]);
+    const auto *p1 = reinterpret_cast<const audio::twPluginSlotProcessor *>(&procs[1]);
+    const auto *p2 = reinterpret_cast<const audio::twPluginSlotProcessor *>(&procs[2]);
+    auto plan = std::make_shared<twLivePlan>();
+    std::vector<int> log;
+    auto a1 = std::make_shared<M>(1, twLiveDirection::Arriving, std::vector<const audio::twPluginSlotProcessor *>{ p0 }, &log);
+    auto a2 = std::make_shared<M>(2, twLiveDirection::Arriving, std::vector<const audio::twPluginSlotProcessor *>{ p1 }, &log);
+    auto r3 = std::make_shared<M>(3, twLiveDirection::Rechased, std::vector<const audio::twPluginSlotProcessor *>{ p2 }, &log);
+    auto a4 = std::make_shared<M>(4, twLiveDirection::Arriving, std::vector<const audio::twPluginSlotProcessor *>{ p0 }, &log);
+    twLiveJob job;
+    auto claimStep = [&](std::shared_ptr<M> m) { CHECK(job.handIn(m, plan), "QBX-506: a member is handed in"); (void)job.workerStep(*plan); };
+    claimStep(a1);                     // a1 alone: steps a1
+    claimStep(a2);                     // a1, a2 arriving: round-robin -> a2
+    (void)job.workerStep(*plan);       // -> a1
+    (void)job.workerStep(*plan);       // -> a2
+    claimStep(r3);                     // re-chased first -> r3
+    (void)job.workerStep(*plan);       // -> r3 (its class still has it alone)
+    r3->napping = true;
+    (void)job.workerStep(*plan);       // r3 naps, its turn goes on to the arrivals -> r3, a1
+    r3->done = true;
+    claimStep(a4);                     // a4 shares p0 with a1; arrivals in turn -> a2
+    const std::vector<int> want = { 1, 2, 1, 2, 3, 3, 3, 1, 2 };
+    std::string got;
+    for (int k : log) got += std::to_string(k);
+    printf("  (P) steps in order: %s (want 121233312)\n", got.c_str());
+    CHECK(log == want, "QBX-506 (P): Departing > Re-chased > Arriving, round-robin within a class, "
+                       "a napping member gives its turn to the next");
+    // (S): every step of a1 stamped a2 (ready, disjoint) and the other way
+    // round; r3 was stamped while it was ready.
+    printf("  (S) stamps: a1=%llu a2=%llu r3=%llu a4=%llu\n",
+           (unsigned long long)a1->disjointSteps(), (unsigned long long)a2->disjointSteps(),
+           (unsigned long long)r3->disjointSteps(), (unsigned long long)a4->disjointSteps());
+    CHECK(a1->disjointSteps() > 0 && a2->disjointSteps() > 0,
+          "QBX-506 (S): a ready member is stamped while its worker runs a disjoint one");
+    // a4 was claimed only before the last step (of a2, disjoint): stamped
+    // once. Now step it against a1 only: they share p0, so neither stamps.
+    a2->done = true;
+    const std::uint64_t s1 = a1->disjointSteps(), s4 = a4->disjointSteps();
+    (void)job.workerStep(*plan);
+    (void)job.workerStep(*plan);
+    CHECK(a1->disjointSteps() == s1 && a4->disjointSteps() == s4,
+          "QBX-506 (S): members that share a resource never stamp each other");
+    a1->ready = false;
+    const std::uint64_t s1b = a1->disjointSteps();
+    (void)job.workerStep(*plan);       // a4 alone ready
+    CHECK(a1->disjointSteps() == s1b, "QBX-506 (S): a member that is not ready is not stamped");
+    // (A)
+    twLiveJob::MissAccount acct;
+    auto lone = std::make_shared<M>(9, twLiveDirection::Arriving, std::vector<const audio::twPluginSlotProcessor *>{ p2 }, &log);
+    CHECK(twLiveJob::noteLate(*a2, 100, acct) && !twLiveJob::noteLate(*lone, 50, acct) &&
+          !twLiveJob::noteLate(*lone, 0, acct),
+          "QBX-506 (A): a stamped member's late frames are a capacity miss, an unstamped one's a "
+          "resource miss");
+    CHECK(acct.capacity == 100 && acct.resource == 50 && acct.events == 2,
+          "QBX-506 (A): one capacity miss of 100 frames and one resource miss of 50, two late "
+          "points (0 frames count nothing)");
+    // (F)
+    log.clear();
+    auto t = std::make_shared<M>(7, twLiveDirection::Departing, std::vector<const audio::twPluginSlotProcessor *>{ p1 }, &log);
+    twLiveJob tj(t);
+    t->ready = false;   // not "active": still stepped, as the worker always stepped a tail
+    t->more  = false;
+    CHECK(!tj.workerStep(*plan) && log.size() == 1 && tj.members() == 1 && !tj.handIn(a1, plan),
+          "QBX-506 (F): the tail worker's instance steps its one member whatever its state, answers "
+          "with it, and takes no hand-in");
+}
+
 // QBX-501 (plan 61 M3, §3.5; playback inv. 29 as amended): A SECOND ARRIVAL
 // JOINS THE RUNNING JOIN. A deterministic harness on the QBX-460 model: the
 // pump, its join worker (stepJoinWorkerForTest(), its own virtual clock) and
@@ -972,6 +1068,7 @@ static void runQbx501(tw303aEnvironment &env)
         std::uint64_t handIns = 0, combines = 0, takeOvers = 0, jobs = 0, claims = 0, maxLag = 0,
                       earlyReads = 0, startForgets = 0, joins = 0, cancels = 0, tailJoins = 0,
                       misses = 0, handBacks = 0, lateHandOvers = 0;
+        std::uint64_t capMiss = 0, resMiss = 0, lateEvents = 0;   // QBX-506
         std::int64_t  first[3] = { -1, -1, -1 }, aBack = -1, stayDark = 0, armB = -1;
         int           resetsP[3] = { 0, 0, 0 }, resetsW[3] = { 0, 0, 0 }, aResetsAfter = -1;
         std::int64_t  pumpRendersAfter[3] = { 0, 0, 0 }, pumpWhileJoined[3] = { 0, 0, 0 };
@@ -1005,7 +1102,7 @@ static void runQbx501(tw303aEnvironment &env)
     auto run = [&](int mode) {
         Outcome o;
         if (getenv("Q501MODE") && atoi(getenv("Q501MODE")) != mode) return o;
-        const long j0 = twLiveJoin::instancesForTest(), jj0 = twLiveJoinJob::instancesForTest();
+        const long j0 = twLiveJoin::instancesForTest(), jj0 = twLiveJob::instancesForTest();
         {
             twEngineClock clock;
             twLiveMixRing ring;
@@ -1257,6 +1354,9 @@ static void runQbx501(tw303aEnvironment &env)
                 o.misses      = pump.chaseMisses();
                 o.handBacks   = pump.joinHandBacks();
                 o.lateHandOvers = tail->joinLateHandOvers();
+                o.capMiss     = pump.jobCapacityMissFrames();
+                o.resMiss     = pump.jobResourceMissFrames();
+                o.lateEvents  = pump.jobLateEvents();
                 o.stayDark    = sim.stayDark;
                 for (int b = 0; b < 3; ++b) {
                     o.first[b] = sim.first[b];
@@ -1284,7 +1384,7 @@ static void runQbx501(tw303aEnvironment &env)
             pumpp = nullptr;
         }
         o.joinsLeft = twLiveJoin::instancesForTest() - j0;
-        o.jobsLeft  = twLiveJoinJob::instancesForTest() - jj0;
+        o.jobsLeft  = twLiveJob::instancesForTest() - jj0;
         return o;
     };
     twPluginSlotProcessor::setObserverForTest(+obsFn, &obs);
@@ -1307,6 +1407,11 @@ static void runQbx501(tw303aEnvironment &env)
                (long long)o.pumpWhileJoined[1], (long long)o.pumpWhileJoined[2], o.wakeBlocked,
                o.pumpLocksOnA, o.maxMembers, (int)o.lostAfterHeard[0], (int)o.lostAfterHeard[1],
                (int)o.lostAfterHeard[2], o.joinsLeft, o.jobsLeft);
+    };
+    auto showMiss = [&](const char *tag, const Outcome &o) {
+        printf("  %s: QBX-506 miss account: capacity=%llu resource=%llu frames, late points %llu\n",
+               tag, (unsigned long long)o.capMiss, (unsigned long long)o.resMiss,
+               (unsigned long long)o.lateEvents);
     };
     auto common = [&](const char *what, const Outcome &o, int heardMask) {
         char m[320];
@@ -1341,6 +1446,14 @@ static void runQbx501(tw303aEnvironment &env)
               "(joined, not queued behind it)");
         CHECK(o.stayDark == 0 && o.misses == 0,
               "QBX-501 (0): the staying track is never dark, and the pump misses no chase");
+        // QBX-506 (plan 61 M7, §3.6): THE CAPACITY-MISS ACCOUNT. B is ready
+        // (claimed, its own processor free) while the one worker runs A's
+        // chase, which shares nothing with it: B's frames past its deadline
+        // are a CAPACITY miss - a second worker could have run it.
+        showMiss("(0)", o);
+        CHECK(o.capMiss > 0,
+              "QBX-506 (0): an arrival ready while its worker ran a member sharing none of its "
+              "resources is counted a CAPACITY miss");
     }
     {
         const Outcome o = run(2);
@@ -1413,6 +1526,13 @@ static void runQbx501(tw303aEnvironment &env)
         CHECK(o.armB >= 0 && o.handIns == 1 && o.jobs == 1 && o.claims == 2,
               "QBX-501 (6): an arrival while the job is Complete and not handed back is handed in, "
               "the job RE-POSTED, and the member claimed");
+        // QBX-506: A is alone in its job while it chases, and B comes after
+        // A is Complete - neither ever waits for the other: whatever is late
+        // is a RESOURCE miss (its own chase), never a capacity one.
+        showMiss("(6)", o);
+        CHECK(o.capMiss == 0 && o.resMiss > 0,
+              "QBX-506 (6): a member late with no other member run meanwhile is a RESOURCE miss, "
+              "never a capacity miss");
     }
     {
         const Outcome o = run(7);
@@ -1442,7 +1562,7 @@ static void runQbx501(tw303aEnvironment &env)
 // 2400 (the material jumps forward over S frames), then, 4 blocks later
 // (inside 1 s), GROWS it to 9600 - by more than S - so the job replays the
 // difference from the generator's history, reaching back into the range the
-// shrink skipped. Driven straight on twLiveJoin (stepOnce(), on a thread
+// shrink skipped. Driven straight on twLiveJoin (memberStep(), on a thread
 // marked live, no pump), against a REFERENCE slot of the same generator
 // rendered continuously by material position.
 //   (A) the shrink 8 blocks after the chase (on main the skipped ring indices
@@ -1578,7 +1698,7 @@ static void runQbx503(tw303aEnvironment &env)
                 if (b == growBlk) j.retargetRechase(0, LG);
                 j.setPumpAt(p);
                 bool nap = false;
-                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.memberStep(plan, nap) || nap) return;
                 if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
                 for (int c = 0; c < 2; ++c)
                     std::copy(blk.begin() + (std::ptrdiff_t)c * BLOCK, blk.begin() + (std::ptrdiff_t)( c + 1 ) * BLOCK,
@@ -1820,7 +1940,7 @@ static void runQbx535(tw303aEnvironment &env)
                 }
                 j.setPumpAt(p);
                 bool nap = false;
-                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.memberStep(plan, nap) || nap) return;
                 if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
                 std::copy(blk.begin(), blk.begin() + (std::ptrdiff_t)BLOCK,
                           got.begin() + (std::ptrdiff_t)b * BLOCK);
@@ -1989,7 +2109,7 @@ static void runQbx504(tw303aEnvironment &env)
                 if (mode == 1 && b == growBlk) j.retargetRechase(0, LG);
                 j.setPumpAt(p);
                 bool nap = false;
-                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.memberStep(plan, nap) || nap) return;
                 if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
                 if (b == 0) o.start = (std::int64_t)h->floor;
                 if ((std::int64_t)h->frontier < o.lastFront || (std::int64_t)h->floor < lastFloor)
@@ -2035,7 +2155,7 @@ static void runQbx504(tw303aEnvironment &env)
                     const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
                     j.setPumpAt(p);
                     bool nap = false;
-                    if (!j.stepOnce(plan, nap) || nap) return;
+                    if (!j.memberStep(plan, nap) || nap) return;
                 }
                 o.longFloorLag = (std::int64_t)( h->frontier - h->floor );
             }
@@ -2220,7 +2340,7 @@ static void runQbx505(tw303aEnvironment &env)
             if (b == growBlk) j.retargetRechase(0, LG);
             j.setPumpAt(p);
             bool nap = false;
-            if (!j.stepOnce(plan, nap) || nap) return;
+            if (!j.memberStep(plan, nap) || nap) return;
             if (b < growBlk) continue;
             if (rec->readAhead(p, BLOCK, blk.data(), (std::size_t)BLOCK, 2, j.want(), j.written(), true) != BLOCK)
                 return;
@@ -13026,7 +13146,7 @@ int main(int argc, char **argv)
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerFirst);
                     sim.charge = true;
-                } else if (tail && tail->workerActive() && o.workerStep > 0) {
+                } else if (tail && tail->memberReady() && o.workerStep > 0) {
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerStep);
                     sim.charge = true;
@@ -13616,6 +13736,9 @@ int main(int argc, char **argv)
                   "QBX-454 (5): the worker's tail completed and played without a run-out");
         }
     }
+
+    // QBX-506 (plan 61 M7): one live worker job, on its own.
+    runQbx506Job();
 
     // QBX-501 (plan 61 M3): a second live arrival joins the running join.
     runQbx501(env);

@@ -657,6 +657,7 @@ bool LiveGraphPump::renderOneBlock_()
                     std::this_thread::yield();
             }
             if( tailLive_ != next ) {
+                tailWorkJob_.reset();   // QBX-506: the old tail's job (the worker may still hold it)
                 tailExhausted_     = false;
                 retirePlan( std::move( tailPlan_ ) );   // QBX-493
                 tailRestartWanted_ = false;
@@ -1738,7 +1739,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
                          "first blocks", held_->tailTracks.size(), (long long)at );
                 return;
             }
-            tailWorker_.post( tailLive_, held_ );
+            postTail_( held_ );
             // Handed off at a reposition that drops the queued run (a seek, a
             // wrap, a request): the RT has nothing of the old run left to
             // wait behind, so the first block cannot be waited for - the
@@ -1809,7 +1810,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
                 tailRestartAt_     = here;
                 tailComeIn_        = false;
                 tailExhausted_     = false;
-                tailWorker_.post( tailLive_, tailPlan_ );
+                postTail_( tailPlan_ );
                 tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
                 tailTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
             }
@@ -1860,7 +1861,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             tailRestartAt_     = at;
             tailComeIn_        = false;
             tailExhausted_     = false;
-            tailWorker_.post( tailLive_, tailPlan_ );   // it may have let go (Complete)
+            postTail_( tailPlan_ );   // it may have let go (Complete)
             tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
             TW_LOGI( "playback", "[live] tail: RESTARTED at %lld (a seek or a wrap while the "
                      "worker held the departing members); the worker repositions them there",
@@ -2092,8 +2093,27 @@ bool LiveGraphPump::restartTailOnPump( offset_t at, bool handOff, bool seekMade 
     tailRestartWanted_ = false;
     tailComeIn_        = false;
     tailExhausted_     = false;
-    tailWorker_.post( tailLive_, tailPlan_ );
+    postTail_( tailPlan_ );
     return true;
+}
+
+// QBX-506 (plan 61 M7): the tail is posted as the one member of the tail
+// worker's twLiveJob - the same job object for the same tail, so a re-post
+// is seen as the same job (the worker cancels only a job it replaces).
+void LiveGraphPump::postTail_( std::shared_ptr<const twLivePlan> plan )
+{
+    if( !tailLive_ ) {
+        tailWorker_.post( nullptr, std::move( plan ) );
+        return;
+    }
+    if( !tailWorkJob_ || tailWorkJob_->fixedMember() != tailLive_.get() )
+        tailWorkJob_ = std::make_shared<twLiveJob>( tailLive_ );
+    tailWorker_.post( tailWorkJob_, std::move( plan ) );
+}
+
+void LiveGraphPump::noteJobLate_( const twLiveJobMember &m, std::int64_t frames )
+{
+    if( frames > 0 ) (void)twLiveJob::noteLate( m, (std::uint64_t)frames, missAcct_ );
 }
 
 // QBX-481: is a restart this pump requested still to be made by the worker?
@@ -2185,6 +2205,7 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
             fadeOut = avail > 0;
             tailExhausted_ = true;
             tailLive_->noteRunOut( fadeOut );
+            noteJobLate_( *tailLive_, (std::int64_t)frames );   // QBX-506: the block it decided
             tailLive_->cancel();
             tailCancels_.fetch_add( 1, std::memory_order_relaxed );
             TW_LOGW( "playback", "[live] tail RUN-OUT at %lld: the worker had published %lld of "
@@ -2344,7 +2365,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     if( runningJob && jjob_->full() ) return false;   // the job holds kMaxMembers: the pump chases
     // THE SLOT FULL: the unclaimed member is taken back, to be combined.
     int combine = -1;
-    std::unique_ptr<twLiveJoinJob::HandIn> back;
+    std::unique_ptr<twLiveJob::HandIn> back;
     if( runningJob && jjob_->slotFull() ) {
         back = jjob_->reclaim();
         if( back )
@@ -2697,7 +2718,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
             std::uint64_t mx = joinClaimLagDone_.load( std::memory_order_relaxed );
             joinClaimLagDone_.store( std::max( mx, jjob_->maxClaimLagSteps() ), std::memory_order_relaxed );
         }
-        jjob_ = std::make_shared<twLiveJoinJob>();
+        jjob_ = std::make_shared<twLiveJob>();
         (void)jjob_->handIn( J.join, held_ );
         joinWorker_.post( jjob_, held_ );
         joinJobs_.fetch_add( 1, std::memory_order_relaxed );
@@ -3296,7 +3317,7 @@ void LiveGraphPump::cancelMember_( std::size_t i, const char *why )
     JoinMember &M = jm_[i];
     if( !M.live() || M.cancelled ) return;
     if( jjob_ && M.join->state() == twLiveJoin::State::Pending ) {
-        std::unique_ptr<twLiveJoinJob::HandIn> h = jjob_->reclaim();
+        std::unique_ptr<twLiveJob::HandIn> h = jjob_->reclaim();
         if( h && h->member != M.join ) (void)jjob_->handIn( h->member, h->plan );   // not this one
     }
     M.join->cancel();
@@ -3419,6 +3440,7 @@ void LiveGraphPump::memberBlockAt_( std::size_t i, const twLivePlan &plan, offse
             if( M.first < 0 ) {
                 M.first = pos;
                 M.fade  = pos > J.want() && F > 0;
+                noteJobLate_( J, pos - J.deadline() );   // QBX-506: first heard past its deadline
                 if( M.fade ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
                 joinSoundFrames_.fetch_add( (std::uint64_t)( pos - J.want() ),
                                             std::memory_order_relaxed );
@@ -3448,6 +3470,7 @@ void LiveGraphPump::memberBlockAt_( std::size_t i, const twLivePlan &plan, offse
             if( M.first < 0 ) {
                 M.first = pos;
                 M.fade  = pos > J.want() && F > 0;
+                noteJobLate_( J, pos - J.deadline() );   // QBX-506
             }
             if( !M.rechaseHeard ) {
                 M.rechaseHeard = true;
@@ -3522,9 +3545,12 @@ void LiveGraphPump::memberBlockAt_( std::size_t i, const twLivePlan &plan, offse
         if( M.first < 0 ) joinPostFade_[(std::size_t)hr] = ( pos > J.want() && F > 0 ) ? 0u : F;
         else joinPostFade_[(std::size_t)hr] = M.fade ? M.rootFade[r] : F;
     }
+    bool heardNow = false;
     if( M.first < 0 ) {
         M.first = pos;
         M.fade  = pos > J.want() && F > 0;
+        noteJobLate_( J, pos - J.deadline() );   // QBX-506
+        heardNow = true;
         if( !J.roots().empty() ) {   // QBX-482: the arriving tracks' counters
             if( M.fade ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
             joinSoundFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - J.want() ),
@@ -3551,6 +3577,8 @@ void LiveGraphPump::memberBlockAt_( std::size_t i, const twLivePlan &plan, offse
     const bool late = pos > W || J.gaveUp();
     if( late ) {
         joinLate_.fetch_add( 1, std::memory_order_relaxed );
+        // QBX-506: past its frontier, once (not again when first heard here).
+        if( !heardNow ) noteJobLate_( J, pos - W );
         TW_LOGW( "playback", "[live] join: handed back LATE at %lld (the worker's frontier %lld%s); "
                  "the processors' own continuity rule decides", (long long)pos, (long long)W,
                  J.gaveUp() ? ", it gave up" : "" );

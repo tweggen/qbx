@@ -629,6 +629,7 @@ tw_module(playback
         playback/include/tw/playback/twliverender.h
         playback/include/tw/playback/twlivetail.h
         playback/include/tw/playback/twlivejoin.h
+        playback/include/tw/playback/twlivejob.h
         playback/include/tw/playback/twliveowner.h
         playback/include/tw/playback/twmetronome.h
         playback/include/tw/playback/twrtquiescence.h
@@ -641,6 +642,7 @@ tw_module(playback
         playback/src/twliverender.cc
         playback/src/twlivetail.cc
         playback/src/twlivejoin.cc
+        playback/src/twlivejob.cc
         playback/src/twliveowner.cc
         playback/src/twmetronome.cc
     DEPS tw_core tw_pages tw_graph tw_devices tw_sources tw_schedule

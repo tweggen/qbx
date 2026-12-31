@@ -1548,6 +1548,62 @@ job merge.)
 - **Forward references flipped**, each in its own commit: inv. 44 and
   `twliverecord.h`'s domain comment.
 
+
+**Corrections from the build of M7 (QBX-506, 2026-12-31).**
+
+- **The chosen triples and their continuous run are not in M7** (the
+  author, 2026-12-31). The sweep generates pairs only (134 cells), no triple
+  was ever named, and `tools/rt_runner.sh` runs only `realtime`-labelled
+  cases, which the virtual-clock sweep is not. Filed as **QBX-536** (depends
+  on QBX-506). M7's acceptance is every live gate green and the 134 pinned
+  cells unchanged, with no re-pin.
+- **One instance per worker** (the author's option A). §3.3's "a change of
+  a member's direction inside one job" is read with A7's two threads: one
+  `twLiveJob` instance runs on each worker - the join worker's holds the
+  Arriving and Re-chased members (handed in, M3's slot), the tail worker's
+  the one Departing member (built at the hand-off, re-posted as the same
+  object around a restart). A direction change moves the part to the other
+  worker's instance by passing its records, as inv. 36 did; the pick rule is
+  unchanged within each instance, so its Departing class is reached only in
+  the tail worker's.
+- **The per-direction work stays in its two classes.** `twLiveTail` and
+  `twLiveJoin` are now `twLiveJobMember`s (the Departing and the
+  Arriving/Re-chased work); `twLiveJoinJob` and the members'
+  `twLiveWorkerJob` overrides are gone, the job's scheduling is `twLiveJob`'s
+  alone. Merging the two state machines' bodies (the tail's restart,
+  take-back and claim holds; the join's history records, reopen and
+  retarget) was not attempted: it would not be bit-identical by
+  construction. So the size is not net negative: +270 lines in the
+  sources (+550 / -280, most of it the job's header and the CONTRACT-style
+  comments), +510 with the tests and the CONTRACT.
+- **The direction is load-bearing where the table says so**: it is the pick
+  rule's class (set at construction for a join member, as its class always
+  was), and only a Departing member is claimed for the freeze side
+  (`claimForHandBack()`) - the hand-off sets it. Arm (b) (the hand-off
+  leaving it Arriving) leaves every `released.*` / `takenback.*` sweep cell
+  unreached (29 cells, 16 failing as listed), 9 `playback_test` lines
+  (QBX-481/485/487) and `live_disarm_mid_rechase`, `live_handback_no_doubling`,
+  `live_handback_seek_restart`, `live_handback_wrap_claim` failing. Arm (a)
+  (the hand-over at the job's frontier forgetting the generator's run, as a
+  re-chase would) fails QBX-488's "each processor is chased ONCE, by the
+  job" (14 `playback_test` lines); the sweep's pins hold under it.
+- **The capacity-miss account** (the author's definition, 2026-12-31):
+  counted on the pump at its existing late points - an arrival or a
+  re-chase first heard past its deadline, a join handed back past its
+  frontier, a tail's run-out or starved block - and split by the worker's
+  stamp. A tail's WAIT is not a late point (it is before the deadline, O9).
+  A re-chase's deadline is inv. 33's bound's fixed part (`want` + the
+  margin), not its chase. Exposed as `jobCapacityMisses=` /
+  `jobResourceMisses=` (docs/ACTIONS.md). Gated directly ("QBX-506" (P),
+  (S), (A), (F); QBX-501 (0) a capacity miss, (6) a resource miss); an arm
+  that drops the stamp fails (S), (A) and (0).
+- **Bit-identity, measured**: the sweep's log is byte for byte 71161f9d's
+  (62 pass, 72 failing as pinned, 0 shadow disagreements), with no re-pin;
+  `playback_test`'s output differs only in wall-clock lines (a steady loop's
+  pass count, QBX-287 (c)'s storm, a T4 pull count).
+- **No forward references to flip**: `git grep -E "until M7|\(M7\)|M7's"`
+  finds none that names this plan's M7.
+
 ---
 
 ## 9. Questions (all answered by the author, 2026-12-28)
