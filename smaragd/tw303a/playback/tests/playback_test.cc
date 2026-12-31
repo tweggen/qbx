@@ -8294,7 +8294,7 @@ int main(int argc, char **argv)
         }
 
         // (M) THE MATERIAL DOMAIN: only [floor, frontier) is defined; the rest
-        // is missing (O6). Present, read by nobody else yet (M5).
+        // is missing (O6). The join's generator history reads it (M5: "QBX-504").
         {
             std::vector<float> st(1000u, 0.0f);
             twLiveOutputRecord r;
