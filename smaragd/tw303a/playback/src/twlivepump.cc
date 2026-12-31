@@ -1681,6 +1681,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             // The pump may have played the member's buffer already (it was
             // Complete before this plan): the tail continues its fade-in.
             JoinMember &M = jm_[(std::size_t)ai];
+            tailLive_->setMissAccount( missAcct_ );   // QBX-537
             tailLive_->attachJoin( M.join, M.plan, std::move( takeR ), std::move( takeT ), *held_,
                                    std::move( fadeOut ), M.rechaseFadeN,
                                    /*pumpHeard=*/M.first >= 0, /*pumpFade=*/M.fade );
@@ -2113,7 +2114,7 @@ void LiveGraphPump::postTail_( std::shared_ptr<const twLivePlan> plan )
 
 void LiveGraphPump::noteJobLate_( const twLiveJobMember &m, std::int64_t frames )
 {
-    if( frames > 0 ) (void)twLiveJob::noteLate( m, (std::uint64_t)frames, missAcct_ );
+    if( frames > 0 ) (void)twLiveJob::noteLate( m, (std::uint64_t)frames, *missAcct_ );
 }
 
 // QBX-481: is a restart this pump requested still to be made by the worker?

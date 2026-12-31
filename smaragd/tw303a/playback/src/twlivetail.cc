@@ -245,6 +245,7 @@ void twLiveTail::joinHandOver( const twLivePlan &plan, offset_t pos, bool late )
         joinHeard_ = true;
         joinGapFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - want ),
                                   std::memory_order_relaxed );
+        noteJoinHeard_( pos );   // QBX-537
     }
     joinHandOvers_.fetch_add( 1, std::memory_order_relaxed );
     if( late || cancelled ) joinLateHandOvers_.fetch_add( 1, std::memory_order_relaxed );
@@ -252,6 +253,16 @@ void twLiveTail::joinHandOver( const twLivePlan &plan, offset_t pos, bool late )
     TW_LOGI( "playback", "[live] tail: the join worker hands its processors to the tail at %lld%s",
              (long long)pos, cancelled ? " (its job cancelled: they start over)"
                                        : late ? " (LATE: past its frontier)" : " (its frontier)" );
+}
+
+// QBX-537: the join part first heard here, past the join member's deadline,
+// is a late point of the lane's account (inv. 29), as on the pump.
+void twLiveTail::noteJoinHeard_( offset_t pos )
+{
+    const offset_t late = pos - join_->deadline();
+    if( late <= 0 ) return;
+    joinLateFrames_.fetch_add( (std::uint64_t)late, std::memory_order_relaxed );
+    if( missAcct_ ) (void)twLiveJob::noteLate( *join_, (std::uint64_t)late, *missAcct_ );
 }
 
 bool twLiveTail::joinBlock( const twLivePlan &plan, offset_t pos, length_t n )
@@ -308,6 +319,7 @@ bool twLiveTail::joinBlock( const twLivePlan &plan, offset_t pos, length_t n )
                 joinFade_  = pos > j.want() && F > 0;
                 joinGapFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - j.want() ),
                                           std::memory_order_relaxed );
+                noteJoinHeard_( pos );   // QBX-537
                 TW_LOGI( "playback", "[live] tail: the join worker's buffer sounds at %lld (%lld "
                          "frames after %lld)%s", (long long)pos, (long long)( pos - j.want() ),
                          (long long)j.want(), joinFade_ ? ", fading in" : "" );

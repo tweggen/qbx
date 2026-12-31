@@ -368,13 +368,15 @@ public:
     // QBX-506 (plan 61 M7, §3.6; playback inv. 29's job rule): THE
     // CAPACITY-MISS ACCOUNT M9's entry criterion reads. Late frames counted
     // at the pump's late points (an arrival or re-chase first heard past its
-    // deadline, a join handed back past its frontier, a tail's run-out),
-    // split by twLiveJob's stamp: a CAPACITY miss when the late member was
+    // deadline, a join handed back past its frontier, a tail's run-out; and,
+    // QBX-537, a join part a disarm tail plays first heard past the join
+    // member's deadline - counted on the tail's renderer, which holds this
+    // same account), split by twLiveJob's stamp: a CAPACITY miss when the late member was
     // ready while its worker ran a member sharing none of its resources,
     // else a RESOURCE miss; and the late points that counted.
-    std::uint64_t jobCapacityMissFrames() const { return missAcct_.capacity.load( std::memory_order_relaxed ); }
-    std::uint64_t jobResourceMissFrames() const { return missAcct_.resource.load( std::memory_order_relaxed ); }
-    std::uint64_t jobLateEvents() const         { return missAcct_.events.load( std::memory_order_relaxed ); }
+    std::uint64_t jobCapacityMissFrames() const { return missAcct_->capacity.load( std::memory_order_relaxed ); }
+    std::uint64_t jobResourceMissFrames() const { return missAcct_->resource.load( std::memory_order_relaxed ); }
+    std::uint64_t jobLateEvents() const         { return missAcct_->events.load( std::memory_order_relaxed ); }
     std::uint64_t joinHandIns() const   { return joinHandIns_.load( std::memory_order_relaxed ); }
     std::uint64_t joinCombines() const  { return joinCombines_.load( std::memory_order_relaxed ); }
     std::uint64_t joinTakeOvers() const { return joinTakeOvers_.load( std::memory_order_relaxed ); }
@@ -672,8 +674,10 @@ private:
     std::shared_ptr<twLiveJob>    tailWorkJob_;
     void postTail_( std::shared_ptr<const twLivePlan> plan );
     // QBX-506: the lane's capacity-miss account (twLiveJob::MissAccount),
-    // fed at the pump's late points.
-    twLiveJob::MissAccount        missAcct_;
+    // fed at the pump's late points. QBX-537: shared with the tail that
+    // plays a join part (twLiveTail::setMissAccount()), which may outlive
+    // the pump.
+    std::shared_ptr<twLiveJob::MissAccount> missAcct_ = std::make_shared<twLiveJob::MissAccount>();
     void noteJobLate_( const twLiveJobMember &m, std::int64_t frames );
     std::vector<float>            tailScratch_;
     std::vector<const float *>    tailPtrs_;
