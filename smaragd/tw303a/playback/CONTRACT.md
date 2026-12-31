@@ -2698,8 +2698,10 @@ Invariants:
     across an adoption at the same index. A material record never leaves a
     stale frame readable: a skipped range is either written or moves `floor`
     (`restartAt()`; M4b writes the shrink's skipped range into the
-    generator history, a material record since M5, QBX-504). Gates: "QBX-502 (M)" (a write past `cap`
-    moves `floor`; a skip leaves nothing readable).
+    generator history, a material record since M5, QBX-504). Gates:
+    "QBX-502 (M)" (a write past `cap` moves `floor`; a skip leaves nothing
+    readable); "QBX-504 (W)" (the generator history over a chase, a
+    shrink's bring-forward and a grow: nothing written twice).
 46. MISSING IS NEVER INVENTED (QBX-502, plan 61 O6, M4). A MATERIAL read
     outside [floor, frontier) reports the frames MISSING (silence, counted)
     and defines nothing else; the caller applies A4 (silence, then a
@@ -2717,7 +2719,9 @@ Invariants:
     into the test as the reference, over a seeded walk of 160 plans: grows,
     shrinks, 0 -> N, past the history, from no line, blocks of 1..256
     frames, timeline cuts; 0 frames off, crossfade and fade-in reached),
-    "QBX-502 (T)", "QBX-502 (M)", "QBX-442 (3)"; QBX-493's and M10's delay
+    "QBX-502 (T)", "QBX-502 (M)", "QBX-442 (3)", "QBX-504 (F)" (the material
+    read of the generator history: below `floor` and at `frontier` missing);
+    QBX-493's and M10's delay
     line cases, unchanged. SABOTAGED (each arm from its own saved bytes,
     rebuilt, restored, rebuilt, the marker grepped): (a) read by material
     instead of stream (`readMaterial()` at the tap, no crossfade or fade-in)
