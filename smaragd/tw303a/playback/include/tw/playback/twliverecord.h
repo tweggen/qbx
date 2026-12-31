@@ -133,8 +133,9 @@ struct twLiveOutputRecord {
     float *channel( idx_t c ) const { return buf + (std::size_t)c * cap; }
 
     // THE ONE WRITE (O4): `n` frames of `src` (planar, `nch` channels; the
-    // record's channels past `nch` are not written) at `frontier`, which
-    // advances by n; `floor` follows so that held() <= cap.
+    // record's channels past `nch` are not written; a null channel writes
+    // silence) at `frontier`, which advances by n; `floor` follows so that
+    // held() <= cap.
     void write( const float *const *src, idx_t nch, length_t n );
 
     // A reposition that leaves the timeline (QBX-442): nothing held is this
@@ -169,8 +170,29 @@ struct twLiveOutputRecord {
     // silence (not missing).
     length_t readMaterial( offset_t m, length_t n, float *const *dst, idx_t nch ) const;
     // A material record whose writer jumps (O4): the range it skipped is not
-    // readable - `floor` and `frontier` move to `m`.
+    // readable - `floor` and `frontier` move to `m`. (A rendered-ahead stream
+    // record's new run, M6: a tail restart, a job's start at `want`.)
     void restartAt( offset_t m ) { floor = frontier = m; timeline = 0; }
+
+    // READ AHEAD (QBX-505, plan 61 M6): a RENDERED-AHEAD record is written on
+    // its job's thread (the join or tail worker, or the pump holding the
+    // tail) and read on another (the pump, or the tail reading a job's), so
+    // its reader never reads `floor` or `frontier` - the writer's own - but
+    // the bounds the writer PUBLISHED after the frames (release; the job's
+    // written(), the tail's startPos() and written()): [lo, hi), lo the run's
+    // first index, hi its frontier. Only `buf`, `cap` and `channels`, fixed
+    // while the run lasts, are read besides the frames.
+    // heldAhead(): how many of the frames [idx, idx + n) are held as of
+    // those bounds from idx on - 0 when idx is below lo, below hi - cap
+    // (lapped), or at or past hi (O3: never a frame at or after the
+    // frontier seen), else min(n, hi - idx).
+    length_t heldAhead( offset_t idx, length_t n, offset_t lo, offset_t hi ) const;
+    // readAhead(): those frames into `dst` (planar, `nch` channels `stride`
+    // apart; a channel the record does not have is not written). `whole`:
+    // all n or nothing (0, nothing copied); else the held ones from idx.
+    // Returns the frames copied.
+    length_t readAhead( offset_t idx, length_t n, float *dst, std::size_t stride, idx_t nch,
+                        offset_t lo, offset_t hi, bool whole ) const;
 };
 
 #endif

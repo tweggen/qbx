@@ -83,6 +83,10 @@ twLiveTail::twLiveTail( idx_t channels, length_t capFrames, std::uint32_t fadeFr
     // Allocated HERE, on the main thread, never by the pump or the worker
     // (the block rounding in handOff() only ever shrinks what is used).
     buf_.assign( (std::size_t)channels_ * (std::size_t)cap_, 0.0f );
+    rec_.domain   = twLiveOutputRecord::Domain::Stream;
+    rec_.channels = channels_;
+    rec_.cap      = (std::size_t)cap_;
+    rec_.buf      = buf_.empty() ? nullptr : buf_.data();
     rs_.pump         = false;
     rs_.frozenMisses = &frozenMisses_;
     rs_.shortfalls   = &shortfalls_;
@@ -277,13 +281,25 @@ bool twLiveTail::joinBlock( const twLivePlan &plan, offset_t pos, length_t n )
     if( pos >= j.want() && pos + (offset_t)n <= W ) {
         bool all = true;
         const std::size_t nr = joinRechase_.size();
+        // QBX-505 (plan 61 M6): through the RECORDS the hand-over passed,
+        // below the frontier the job published (a Pending member's is its
+        // `want`: nothing to read).
+        const bool readable = st == twLiveJoin::State::Running || st == twLiveJoin::State::Complete;
         for( std::size_t i = 0; i < nr && all; ++i ) {
             float *dst = joinScratch_.data() + i * joinWidest_ * B;
-            if( !j.copyRechase( joinRechase_[i].e, pos, n, dst, B, /*running=*/true ) ) all = false;
+            const twLiveOutputRecord *rec = joinRechase_[i].rec;
+            const idx_t ch = joinRechase_[i].e < j.rechases().size() ? j.rechases()[joinRechase_[i].e].channels : 0;
+            if( !readable || !rec ||
+                rec->readAhead( pos, n, dst, B, ch, j.want(), j.written(), true ) != n )
+                all = false;
         }
         for( std::size_t i = 0; i < joinRoots_.size() && all; ++i ) {
             float *dst = joinScratch_.data() + ( nr + i ) * joinWidest_ * B;
-            if( !j.copyRoot( joinRoots_[i].r, pos, n, dst, B, /*running=*/true ) ) all = false;
+            const twLiveOutputRecord *rec = joinRoots_[i].rec;
+            if( !readable || !rec ||
+                rec->readAhead( pos, n, dst, B, j.rootChannels( joinRoots_[i].r ), j.want(),
+                                j.written(), true ) != n )
+                all = false;
         }
         if( all ) {
             joinFadeOutDone_ = true;
@@ -569,6 +585,12 @@ bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
     // pump asks for is either all there or not at all.
     const length_t b = plan->blockFrames > 0 ? plan->blockFrames : 1;
     cap_ = ( cap_ / b ) * b;
+    // QBX-505: the record holds at most a run (cap_, whole blocks); the sum
+    // of a block is assembled in blk_ and then written.
+    rec_.cap = (std::size_t)cap_;
+    if( rec_.cap == 0 ) rec_.buf = nullptr;
+    blk_.assign( (std::size_t)channels_ * (std::size_t)b, 0.0f );
+    blkPtrs_.assign( (std::size_t)channels_, nullptr );
     rs_.adopt( plan );
     // QBX-481: the chain pre-roll's set, should a seek or a wrap restart the
     // tail (or this hand-off be one): the masked tracks.
@@ -591,6 +613,7 @@ bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
             }
         }
     silentRun_ = 0;
+    rec_.restartAt( start );
     start_.store( start, std::memory_order_release );
     written_.store( 0, std::memory_order_release );
     int expect = (int)State::Pending;
@@ -640,6 +663,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
         capEnd_.store( false, std::memory_order_relaxed );
         silenceEnd_.store( false, std::memory_order_relaxed );
         written_.store( 0, std::memory_order_release );
+        rec_.restartAt( to );   // QBX-505: a new run of the record, at `to`
         start_.store( to, std::memory_order_release );
         int expect = (int)State::Restart;
         if( !state_.compare_exchange_strong( expect, (int)State::Running, std::memory_order_seq_cst ) )
@@ -755,10 +779,13 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
             twlive::renderLiveTrack( rs_, plan, (int)i, n, pos );
 
     // Their sum, at the buffer's width, with the parent's own channel clamp.
+    // QBX-505: assembled in the block, then written into the record at the
+    // block's position (its frontier: pos).
     const std::size_t stride = plan.scratchStride();
+    const std::size_t bs     = (std::size_t)blk;
     float peak = 0.0f;
     for( idx_t c = 0; c < channels_; ++c ) {
-        float *d = buf_.data() + (std::size_t)c * (std::size_t)cap_ + (std::size_t)w;
+        float *d = blk_.data() + (std::size_t)c * bs;
         std::fill( d, d + n, 0.0f );
         for( int tt : plan.tailTracks ) {
             const twLiveTrackPlan &t = plan.tracks[(std::size_t)tt];
@@ -787,10 +814,13 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
     if( last && !silentEnd && fade_ > 0 ) {
         const length_t f = std::min<length_t>( (length_t)fade_, n );
         for( idx_t c = 0; c < channels_; ++c ) {
-            float *d = buf_.data() + (std::size_t)c * (std::size_t)cap_ + (std::size_t)( w + n - f );
+            float *d = blk_.data() + (std::size_t)c * bs + (std::size_t)( n - f );
             for( length_t i = 0; i < f; ++i ) d[i] *= (float)( f - 1 - i ) / (float)f;
         }
     }
+    for( idx_t c = 0; c < channels_; ++c )
+        blkPtrs_[(std::size_t)c] = blk_.data() + (std::size_t)c * bs;
+    rec_.write( blkPtrs_.data(), channels_, n );
     written_.store( w + n, std::memory_order_release );
     framesRendered_.fetch_add( (std::uint64_t)n, std::memory_order_relaxed );
     g_totalRendered.fetch_add( (std::uint64_t)n, std::memory_order_relaxed );

@@ -57,6 +57,27 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         rootCh_.push_back( ch );
         buf_.emplace_back( (std::size_t)ch * (std::size_t)cap_, 0.0f );
     }
+    // QBX-505 (plan 61 M6): each root's buffer is its OUTPUT RECORD - a
+    // STREAM record (a sum: no material offset), indexed by the block
+    // position the pump plays, whose run starts at `want` (below: once the
+    // rechases are known too). Written only by the join worker, read through
+    // the frontier it publishes (written()).
+    rrec_.resize( roots_.size() );
+    {
+        idx_t widestRoot = 1;
+        for( std::size_t r = 0; r < roots_.size(); ++r ) {
+            twLiveOutputRecord &o = rrec_[r];
+            o.key      = ( roots_[r] >= 0 && (std::size_t)roots_[r] < plan.tracks.size() )
+                             ? plan.tracks[(std::size_t)roots_[r]].key : 0u;
+            o.domain   = twLiveOutputRecord::Domain::Stream;
+            o.channels = rootCh_[r];
+            o.cap      = (std::size_t)cap_;
+            o.buf      = buf_[r].data();
+            o.restartAt( want_ );
+            widestRoot = std::max<idx_t>( widestRoot, rootCh_[r] );
+        }
+        rootPtrs_.assign( (std::size_t)widestRoot, nullptr );
+    }
     for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
         if( !mask_[ti] ) continue;
         for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
@@ -89,6 +110,18 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
     for( Rechase &r : rechase_ ) {
         if( r.channels < 1 ) r.channels = 1;
         rbuf_.emplace_back( (std::size_t)r.channels * (std::size_t)cap_, 0.0f );
+        // QBX-505 (plan 61 M6, N3): the re-chase's OWN record of the block
+        // the consumer plays - the history replay, the seam crossfade and
+        // the fade-in assembled by the job - a STREAM record like a root's,
+        // apart from the generator's material history (hrec_).
+        twLiveOutputRecord o;
+        o.key      = (std::uint64_t)(std::uintptr_t)r.proc.get();
+        o.domain   = twLiveOutputRecord::Domain::Stream;
+        o.channels = r.channels;
+        o.cap      = (std::size_t)cap_;
+        o.buf      = rbuf_.back().data();
+        o.restartAt( want_ );
+        crec_.push_back( std::move( o ) );
         widest = std::max<std::size_t>( widest, (std::size_t)r.channels );
         if( r.proc && r.procCh <= 0 ) r.procCh = std::max<idx_t>( r.proc->channelCount(), 1 );
         if( r.proc ) widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( r.procCh, 1 ) );
@@ -443,48 +476,28 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
     return !( hrec_[e].frontier != pos_ + (offset_t)n - (offset_t)lag || xOld_[e] >= 0 );
 }
 
+// QBX-505 (plan 61 M6): the consumers read a root's or a re-chase's record
+// through the frontier the worker published (written()), from the job's run
+// start `want` - never at or after it, never a block the ring has lapped.
 bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
                            std::size_t stride, bool running ) const
 {
     const State st = state();
-    if( r >= buf_.size() || !dst || n <= 0 ||
+    if( r >= rrec_.size() || !dst || n <= 0 ||
         !( st == State::Complete || ( running && st == State::Running ) ) )
         return false;
-    const offset_t w = written();
-    if( pos < want_ || pos + (offset_t)n > w || pos < w - (offset_t)cap_ ) return false;
-    const idx_t       ch  = rootCh_[r];
-    const std::size_t cap = (std::size_t)cap_;
-    for( idx_t c = 0; c < ch; ++c ) {
-        const float *ring = buf_[r].data() + (std::size_t)c * cap;
-        float       *d    = dst + (std::size_t)c * stride;
-        std::size_t  at   = (std::size_t)( pos % (offset_t)cap );
-        const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
-        std::copy( ring + at, ring + at + first, d );
-        if( first < (std::size_t)n ) std::copy( ring, ring + ( (std::size_t)n - first ), d + first );
-    }
-    return true;
+    return rrec_[r].readAhead( pos, n, dst, stride, rootCh_[r], want_, written(), true ) == n;
 }
 
 bool twLiveJoin::copyRechase( std::size_t e, offset_t pos, length_t n, float *dst,
                               std::size_t stride, bool running ) const
 {
     const State st = state();
-    if( e >= rbuf_.size() || !dst || n <= 0 ||
+    if( e >= crec_.size() || !dst || n <= 0 ||
         !( st == State::Complete || ( running && st == State::Running ) ) )
         return false;
-    const offset_t w = written();
-    if( pos < want_ || pos + (offset_t)n > w || pos < w - (offset_t)cap_ ) return false;
-    const idx_t       ch  = rechase_[e].channels;
-    const std::size_t cap = (std::size_t)cap_;
-    for( idx_t c = 0; c < ch; ++c ) {
-        const float *ring = rbuf_[e].data() + (std::size_t)c * cap;
-        float       *d    = dst + (std::size_t)c * stride;
-        std::size_t  at   = (std::size_t)( pos % (offset_t)cap );
-        const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
-        std::copy( ring + at, ring + at + first, d );
-        if( first < (std::size_t)n ) std::copy( ring, ring + ( (std::size_t)n - first ), d + first );
-    }
-    return true;
+    return crec_[e].readAhead( pos, n, dst, stride, rechase_[e].channels, want_, written(),
+                               true ) == n;
 }
 
 bool twLiveJoin::workerStep( const twLivePlan &plan )
@@ -631,44 +644,38 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
     // input where it would have rendered it). Their first render here is
     // their reposition - the pump forgot their continuity when it posted the
     // job - so the reset, the chase and the pre-roll are made HERE.
+    // QBX-505 (plan 61 M6): the assembled block is written into the
+    // re-chase's own record at the block's position (its frontier is pos_);
+    // a re-chase no longer rendered here (dropped: no consumer reads it any
+    // more) is written silent, so the record's index stays the block's.
     if( !pre && !rechase_.empty() ) {
-        const std::size_t cap = (std::size_t)cap_;
         for( std::size_t e = 0; e < R; ++e ) {
-            if( !rechase_[e].proc || rechaseDropped( e ) ) continue;
+            const idx_t ch = rechase_[e].channels;
+            if( !rechase_[e].proc || rechaseDropped( e ) ) {
+                for( idx_t c = 0; c < ch; ++c ) wptrs_[(std::size_t)c] = nullptr;
+                crec_[e].write( wptrs_.data(), ch, n );
+                continue;
+            }
             float *out = oscratch_.data();
             if( !heldBlock_( e, plan, n, out ) ) step = false;
-            for( idx_t c = 0; c < rechase_[e].channels; ++c ) {
-                const float *src = out + (std::size_t)c * (std::size_t)B;
-                float *ring = rbuf_[e].data() + (std::size_t)c * cap;
-                const std::size_t at    = (std::size_t)( pos_ % (offset_t)cap );
-                const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
-                std::copy( src, src + first, ring + at );
-                if( first < (std::size_t)n ) std::copy( src + first, src + n, ring );
-            }
+            for( idx_t c = 0; c < ch; ++c )
+                wptrs_[(std::size_t)c] = out + (std::size_t)c * (std::size_t)B;
+            crec_[e].write( wptrs_.data(), ch, n );
         }
     }
     if( !pre && ( !rechase_.empty() || !arr_.empty() ) ) inStep_.store( step, std::memory_order_release );
 
+    // QBX-505: each root's block into its output record (a null scratch:
+    // silence), at the block's position.
     if( !pre ) {
         const std::size_t stride = plan.scratchStride();
-        const std::size_t cap    = (std::size_t)cap_;
         for( std::size_t r = 0; r < roots_.size(); ++r ) {
             const int          ti  = roots_[r];
             const float       *src = plan.scratch( ti, rs_.resultBuf[(std::size_t)ti] );
             const idx_t        ch  = rootCh_[r];
-            for( idx_t c = 0; c < ch; ++c ) {
-                float *ring = buf_[r].data() + (std::size_t)c * cap;
-                const std::size_t at    = (std::size_t)( pos_ % (offset_t)cap );
-                const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
-                if( !src ) {
-                    std::fill( ring + at, ring + at + first, 0.0f );
-                    if( first < (std::size_t)n ) std::fill( ring, ring + ( (std::size_t)n - first ), 0.0f );
-                    continue;
-                }
-                const float *s = src + (std::size_t)c * stride;
-                std::copy( s, s + first, ring + at );
-                if( first < (std::size_t)n ) std::copy( s + first, s + n, ring );
-            }
+            for( idx_t c = 0; c < ch; ++c )
+                rootPtrs_[(std::size_t)c] = src ? src + (std::size_t)c * stride : nullptr;
+            rrec_[r].write( rootPtrs_.data(), ch, n );
         }
     }
     pos_ += (offset_t)n;

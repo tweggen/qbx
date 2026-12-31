@@ -2077,6 +2077,186 @@ static void runQbx504(tw303aEnvironment &env)
           "written are the frontier's advance (the shrink's bring-forward included)");
 }
 
+// QBX-505 (plan 61 M6; playback invs. 22, 29, 36, 44-46): THE RENDERED-AHEAD
+// BUFFERS ARE RECORDS. A rendered-ahead record (a join root's, a re-chase's,
+// the tail's) is written on one thread and read on another through the bounds
+// its writer PUBLISHED, [lo, hi): (A) a read is exactly the frames written at
+// those indices, across the ring's end; nothing at or past the published
+// frontier, even when the record's own frontier is further on (the writer has
+// not published it yet); nothing below the run's start or below hi - cap (a
+// block the ring has lapped); `whole` gives all or nothing, the partial read
+// the held prefix. (N) A new run (restartAt, a tail restart) holds nothing of
+// the old one. (S) A null channel writes silence at its index. (C) THE
+// RE-CHASE RECORD HOLDS THE ASSEMBLED BLOCK (plan 61 N3): a re-chased
+// generator (QBX-504's fixture) whose lag grows - at the seam block the job's
+// record holds the crossfade from the old run's continuation into the
+// replayed history, made by the job (both runs read back from the
+// generator's own history), and after the seam the replay alone; a reader
+// that made the seam itself (the readers' fade state, sabotage A9's class)
+// would find the record raw.
+static void runQbx505(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-505: the rendered-ahead buffers are records ===\n");
+    constexpr length_t CAP = 1000;
+    std::vector<float> st(2u * (std::size_t)CAP, -7.0f);
+    twLiveOutputRecord r;
+    r.domain = twLiveOutputRecord::Domain::Stream;
+    r.channels = 2; r.cap = (std::size_t)CAP; r.buf = st.data();
+    r.restartAt(4700);                       // a run from `want` = 4700
+    std::vector<float> a(256), b(256);
+    const float *src[2] = { a.data(), b.data() };
+    offset_t at = 4700;
+    for (int blk = 0; blk < 6; ++blk) {       // [4700, 6236): past the ring's end twice
+        for (int i = 0; i < 256; ++i) {
+            a[(std::size_t)i] = rampVal(at + i);
+            b[(std::size_t)i] = -rampVal(at + i);
+        }
+        r.write(src, 2, 256);
+        at += 256;
+    }
+    const offset_t lo = 4700, hi = 6236 - 256;   // the writer has published one block less
+    std::vector<float> d(2u * 300u, 9.0f);
+    auto exact = [&](offset_t idx, length_t n) {
+        bool ok = true;
+        for (length_t i = 0; i < n; ++i)
+            ok = ok && d[(std::size_t)i] == rampVal(idx + i) && d[300u + (std::size_t)i] == -rampVal(idx + i);
+        return ok;
+    };
+    // Held and published: [max(lo, hi - cap), hi) = [4980, 5980).
+    const length_t k1 = r.readAhead(5700, 280, d.data(), 300, 2, lo, hi, true);
+    const bool a1 = k1 == 280 && exact(5700, 280);                   // across the ring's end (6000 % 1000)
+    const length_t k2 = r.readAhead(5900, 256, d.data(), 300, 2, lo, hi, true);   // ends past hi
+    const length_t k3 = r.readAhead(5900, 256, d.data(), 300, 2, lo, hi, false);  // the held prefix
+    const bool a3 = k3 == 80 && exact(5900, 80);
+    const length_t k4 = r.readAhead(hi, 1, d.data(), 300, 2, lo, hi, false);       // AT the frontier seen
+    // (written: the record's own frontier is a block further on, unpublished)
+    const length_t k6 = r.readAhead(4979, 10, d.data(), 300, 2, lo, hi, false);    // lapped
+    const length_t k7 = r.readAhead(4600, 10, d.data(), 300, 2, 4700, 4800, false);   // before the run
+    const length_t h8 = r.heldAhead(4980, 2000, lo, hi);
+    CHECK(a1 && k2 == 0 && a3 && k4 == 0 && k6 == 0 && k7 == 0 && h8 == 1000,
+          "QBX-505 (A): a rendered-ahead read is the frames written at those indices (across the "
+          "ring's end), and only below the PUBLISHED frontier: nothing at or past it, nothing lapped "
+          "(below hi - cap), nothing before the run; whole = all or nothing, else the held prefix");
+    // (N) a new run.
+    r.restartAt(200);
+    const length_t n1 = r.heldAhead(200, 10, 200, 200);
+    const length_t n2 = r.readAhead(5900, 10, d.data(), 300, 2, 200, 200, false);
+    // (S) a null channel writes silence.
+    for (int i = 0; i < 256; ++i) a[(std::size_t)i] = rampVal(200 + i);
+    const float *half[2] = { a.data(), nullptr };
+    r.write(half, 2, 256);
+    std::fill(d.begin(), d.end(), 9.0f);
+    const length_t s1 = r.readAhead(200, 256, d.data(), 300, 2, 200, 456, true);
+    bool silent = s1 == 256;
+    for (int i = 0; i < 256; ++i)
+        silent = silent && d[(std::size_t)i] == rampVal(200 + i) && d[300u + (std::size_t)i] == 0.0f;
+    CHECK(n1 == 0 && n2 == 0 && silent,
+          "QBX-505 (N)/(S): a new run holds nothing of the old one; a null channel writes silence at its index");
+
+    // (C) the re-chase record across a grow's seam.
+    const length_t BLOCK = 1024;
+    const int      rate  = (int)env.getSRate();
+    const std::uint32_t L0 = 4800, LG = 9600;
+    struct MatGen : CountingGen {
+        using CountingGen::process;
+        void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                     const audio::twEventList &ev, audio::twEventOut &eo,
+                     const audio::twProcessContext &ctx) override
+        {
+            CountingGen::process(in, ob, n, ev, eo, ctx);
+            float *const *out = ob ? ob[0] : nullptr;
+            if (!out || !ctx.has(audio::twCtxPosition)) return;
+            for (int c = 0; c < 2; ++c)
+                if (out[c])
+                    for (std::uint32_t i = 0; i < n; ++i)
+                        if (out[c][i] > 0.1f)
+                            out[c][i] = 0.25f + 1e-6f * (float)( ( ctx.position + (std::int64_t)i ) % 100000 ) +
+                                        0.01f * (float)c;
+        }
+    };
+    bool ran = false, isStream = false;
+    std::int64_t seamBad = -1, afterBad = -1, seamFrames = 0, oldDiffers = 0;
+    std::uint32_t fade = 0;
+    std::thread th([&] {
+        twRtThreadGuard::markLiveThread();
+        auto gen = std::make_shared<twPluginSlotProcessor>(
+            env, []() -> std::unique_ptr<twPlugin> { return std::unique_ptr<twPlugin>(new MatGen()); },
+            twPluginIoLayout{ 0, 2 });
+        gen->setChannelCount(2);
+        gen->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+        gen->setLiveOwned(true);
+        auto planp = std::make_shared<twLivePlan>();
+        twLivePlan &plan = *planp;
+        plan.blockFrames = BLOCK;
+        plan.sampleRate  = rate;
+        plan.transport.playing = true;
+        twLiveTrackPlan t;
+        t.name = "gen"; t.channels = 2; t.parent = 1;
+        t.inserts.push_back(gen);
+        t.insertLin.push_back(L0);
+        plan.tracks.push_back(t);
+        twLiveTrackPlan out;
+        out.name = "out"; out.channels = 2; out.liveChildren.push_back(0);
+        plan.tracks.push_back(out);
+        plan.outputTrack = 1;
+        if (!plan.finalize()) return;
+        fade = plan.fadeFrames;
+        const std::int64_t pos0 = 480000;
+        auto pumpRsp = std::make_unique<twLiveRenderState>();
+        twLiveJoin::Rechase r;
+        r.proc = gen; r.lag = L0; r.channels = 2; r.track = 0; r.slot = 0;
+        std::vector<twLiveJoin::Rechase> rv{ r };
+        twLiveJoin j(plan, std::vector<char>(2, 0), std::vector<int>{}, pos0, pos0, *pumpRsp,
+                     nullptr, nullptr, nullptr, nullptr, std::move(rv));
+        const twLiveOutputRecord *rec = j.rechaseRecord(0);
+        const twLiveOutputRecord *h   = j.historyForTest(0);
+        if (!rec || !h || fade == 0 || fade > (std::uint32_t)BLOCK) return;
+        isStream = rec->domain == twLiveOutputRecord::Domain::Stream && rec->channels == 2;
+        const int growBlk = 12;
+        std::vector<float> blk((std::size_t)BLOCK * 2, 0.0f);
+        std::vector<float> oa((std::size_t)BLOCK), ob2((std::size_t)BLOCK), na((std::size_t)BLOCK), nb((std::size_t)BLOCK);
+        for (int b = 0; b <= growBlk + 1; ++b) {
+            const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
+            if (b == growBlk) j.retargetRechase(0, LG);
+            j.setPumpAt(p);
+            bool nap = false;
+            if (!j.stepOnce(plan, nap) || nap) return;
+            if (b < growBlk) continue;
+            if (rec->readAhead(p, BLOCK, blk.data(), (std::size_t)BLOCK, 2, j.want(), j.written(), true) != BLOCK)
+                return;
+            // The two runs the job crossfades, read back from the history.
+            float *od[2] = { oa.data(), ob2.data() };
+            float *nd[2] = { na.data(), nb.data() };
+            h->readMaterial(p - (std::int64_t)L0, BLOCK, od, 2);
+            h->readMaterial(p - (std::int64_t)LG, BLOCK, nd, 2);
+            std::int64_t bad = 0;
+            for (int c = 0; c < 2; ++c) {
+                const float *o = c ? ob2.data() : oa.data();
+                const float *nn = c ? nb.data() : na.data();
+                for (length_t i = 0; i < BLOCK; ++i) {
+                    float want = nn[(std::size_t)i];
+                    if (b == growBlk && (std::uint32_t)i < fade) {
+                        const float gg = (float)i / (float)fade;
+                        want = o[(std::size_t)i] * ( 1.0f - gg ) + want * gg;
+                        ++seamFrames;
+                        if (o[(std::size_t)i] != nn[(std::size_t)i]) ++oldDiffers;
+                    }
+                    if (blk[(std::size_t)c * BLOCK + (std::size_t)i] != want) ++bad;
+                }
+            }
+            if (b == growBlk) seamBad = bad; else afterBad = bad;
+        }
+        ran = true;
+    });
+    th.join();
+    printf("  (C) ran=%d stream=%d fade=%u seam frames=%lld (old != new in %lld) seam bad=%lld after bad=%lld\n",
+           (int)ran, (int)isStream, (unsigned)fade, (long long)seamFrames, (long long)oldDiffers,
+           (long long)seamBad, (long long)afterBad);
+    CHECK(ran && isStream && seamFrames > 0 && oldDiffers > 0 && seamBad == 0 && afterBad == 0,
+          "QBX-505 (C): the re-chase's own STREAM record holds the ASSEMBLED block - the job's seam "
+          "crossfade from the old run into the replay, then the replay alone (plan 61 N3)");
+}
+
 // QBX-498 (plan 61 M0): the live-lane interleaving sweep, live_sweep.cc.
 int runLiveSweep(int argc, char **argv);
 
@@ -2100,6 +2280,7 @@ int main(int argc, char **argv)
         runQbx503(env);
         runQbx504(env);
         runQbx535(env);
+        runQbx505(env);
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -13447,6 +13628,9 @@ int main(int argc, char **argv)
 
     // QBX-535: a shrink's skipped range does not consume the live source.
     runQbx535(env);
+
+    // QBX-505 (plan 61 M6): the rendered-ahead buffers are records.
+    runQbx505(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and
