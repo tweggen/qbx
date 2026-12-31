@@ -2148,7 +2148,12 @@ Invariants:
       shrink then a grow back past it replays the real material, where it
       had replayed ring frames never written for that material; beyond the
       bound the history starts again at the new material and the replay
-      below it is missing, as before.) No second chase. A lag that GROWS still cancels (the material
+      below it is missing, as before. Correction 2026-12-31, QBX-535: the
+      live event source is held back through that range
+      (`twPluginSlotProcessor::holdLiveEvents()`), as the catch-up never
+      collected it, so a live event mapped before the shrink's block lands at
+      the block's first frame, not in the skipped range nobody hears.) No
+      second chase. A lag that GROWS still cancels (the material
       would have to go back). This is the product's first disarm plan:
       the latent arrival that moved D leaves, so D moves back.
       (Amended 2026-12-27, QBX-490: (b) for a lag that GROWS, below; (c) a

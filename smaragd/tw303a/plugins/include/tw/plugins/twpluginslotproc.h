@@ -336,6 +336,17 @@ public:
     // generator's history) instead of discarded.
     bool catchUpLiveAccepts( offset_t startPos, int sampleRate, std::uint32_t lag,
                              length_t maxGap );
+    // QBX-535 (playback inv. 36 (b) as amended): HOLD THE LIVE SOURCE BACK.
+    // While held, render() does not collect the live event source: what the
+    // performer played stays in it (its ring, its deferred events) for the
+    // next render that is not held. The join worker holds it while it brings
+    // a generator through a shrink's skipped range - material nobody hears -
+    // so a live event mapped before the shrink's block lands at that block's
+    // first frame (clamped, as the live source does), exactly where it landed
+    // when the range was the live catch-up's, which never collects the live
+    // source. Only the thread that renders the slot calls it (the job's
+    // worker, which owns the processor); no lock.
+    void holdLiveEvents( bool hold ) { holdLive_.store( hold, std::memory_order_relaxed ); }
 
     // TEST SEAMS for a SLOW CHASE (QBX-443). Both act at the one place a
     // live-owned generator's reposition chase ends on the pump thread - in
@@ -991,6 +1002,7 @@ private:
     // setLiveChaseHookForTest() (QBX-443). Empty outside the harness.
     std::function<void( offset_t )>      liveChaseHook_;
     twEventBlock                         liveBlock_;   // per-call scratch
+    std::atomic<bool>                    holdLive_{ false };   // QBX-535: holdLiveEvents()
     bool                                 liveOwned_ = false;
     bool                                 loggedReleasedRender_ = false;   // QBX-454
     twLiveTransport                      liveTx_;
