@@ -21,6 +21,8 @@
 #include "tw/playback/twlivering.h"
 #include "tw/playback/twmetronome.h"
 #include "tw/devices/capture_backend.h"
+#include "tw/devices/midi_in_fanout.h"
+#include "tw/devices/twliveeventsource.h"
 #include "tw/devices/midi_out_scheduler.h"
 #include "tw/devices/precise_waiter.h"
 #include "tw/plugins/twplugin.h"
@@ -1707,6 +1709,176 @@ static void runQbx503(tw303aEnvironment &env)
 }
 
 // ==================================================================
+// QBX-535 (playback inv. 36 (b) as amended): A SHRINK'S SKIPPED RANGE DOES NOT
+// CONSUME THE LIVE SOURCE. The join worker re-chases a generator at lag 4800
+// (driven straight on twLiveJoin, as QBX-503's case); at the block where the
+// plan SHRINKS it by S = 2400 the performer's note-on is already in the live
+// source's ring, MAPPED BEFORE that block's material: (0) before even the old
+// material (the run's frontier), (1) inside the skipped range itself. The
+// live source is the real twLiveEventSource (its own sink, a clock that maps
+// the byte's host time straight to that frame). Since QBX-503 the worker
+// renders the skipped range with its output kept; without the live source
+// held back, that render collected it and the note sounded from inside the
+// skipped range, nobody hearing its attack. Its placement must be the one it
+// had before QBX-503, when the range was the live catch-up's (which never
+// collects the live source): clamped to the block's first frame. The
+// REFERENCE is that path, run on a second slot: blocks at 4800, the note
+// pushed, catchUpLive() over the skipped range, blocks at 2400 - and the
+// job's output equals it frame for frame, its onset at the block's first
+// frame with the voice's first sample. VoiceGen's output is the voice's AGE,
+// so an attack one frame elsewhere is a different sample.
+// ==================================================================
+static void runQbx535(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-535: a shrink's skipped range does not consume the live source ===\n");
+    const length_t BLOCK = 1024;
+    const int      rate  = (int)env.getSRate();
+    const std::uint32_t L0 = 4800, S = 2400;
+
+    // Host time IS the frame (the byte "was pressed" at that frame).
+    struct FrameClock : audio::twLiveFrameClock {
+        offset_t frameForHostTime(std::int64_t hostNs, offset_t, length_t) const override
+        { return (offset_t)hostNs; }
+    };
+    struct Slot {
+        std::shared_ptr<twPluginSlotProcessor>  proc;
+        std::unique_ptr<audio::MidiInFanout::Sink> sink;
+        std::shared_ptr<audio::twLiveEventSource> live;
+        void press(std::int64_t frame)
+        {
+            const std::uint8_t on[3] = { 0x90, 60, 100 };
+            sink->ring.push(on, 3, frame);
+        }
+    };
+    auto makeSlot = [&]() {
+        Slot s;
+        s.proc = std::make_shared<twPluginSlotProcessor>(
+            env, []() -> std::unique_ptr<twPlugin> { return std::unique_ptr<twPlugin>(new VoiceGen()); },
+            twPluginIoLayout{ 0, 2 });
+        s.proc->setChannelCount(2);
+        s.sink = std::make_unique<audio::MidiInFanout::Sink>();
+        s.sink->active.store(true);
+        s.live = std::make_shared<audio::twLiveEventSource>(s.sink.get(), rate);
+        s.live->setClock(std::make_shared<FrameClock>());
+        s.live->setLatencyFrames(0);
+        s.proc->setLiveOwned(true);
+        s.proc->setLiveEventSource(s.live);
+        return s;
+    };
+
+    struct Outcome {
+        bool ran = false;
+        std::int64_t compared = 0, mismatched = 0, firstBad = -1, onset = -1, refOnset = -1;
+        float badGot = 0.0f, badWant = 0.0f, atOnset = 0.0f;
+        std::uint64_t emitted = 0, clamped = 0;
+        std::int64_t block = 0, pressAt = 0;
+    };
+    // `mode` 0: mapped before the old material; 1: inside the skipped range.
+    auto run = [&](int mode) {
+        Outcome o;
+        std::thread th([&] {
+            twRtThreadGuard::markLiveThread();
+            Slot gen = makeSlot();
+            Slot ref = makeSlot();
+            auto planp = std::make_shared<twLivePlan>();
+            twLivePlan &plan = *planp;
+            plan.blockFrames = BLOCK;
+            plan.sampleRate  = rate;
+            plan.transport.playing = true;
+            twLiveTrackPlan t;
+            t.name = "gen"; t.channels = 2; t.parent = 1;
+            t.inserts.push_back(gen.proc);
+            t.insertLin.push_back(L0);
+            plan.tracks.push_back(t);
+            twLiveTrackPlan out;
+            out.name = "out"; out.channels = 2; out.liveChildren.push_back(0);
+            plan.tracks.push_back(out);
+            plan.outputTrack = 1;
+            if (!plan.finalize()) return;
+            const std::int64_t pos0 = 480000;
+            auto pumpRsp = std::make_unique<twLiveRenderState>();
+            twLiveJoin::Rechase r;
+            r.proc = gen.proc; r.lag = L0; r.channels = 2; r.track = 0; r.slot = 0;
+            std::vector<twLiveJoin::Rechase> rv{ r };
+            auto jp = std::make_unique<twLiveJoin>(plan, std::vector<char>(2, 0), std::vector<int>{}, pos0, pos0,
+                                                   *pumpRsp, nullptr, nullptr, nullptr, nullptr, std::move(rv));
+            twLiveJoin &j = *jp;
+            const int shrinkBlk = 8, blocks = shrinkBlk + 8;
+            const std::int64_t s = pos0 + (std::int64_t)shrinkBlk * BLOCK;
+            // The run's frontier at the shrink is s - L0; the block's
+            // material is s - (L0 - S).
+            const std::int64_t press = mode == 0 ? s - (std::int64_t)L0 - 1000
+                                                 : s - (std::int64_t)L0 + 1000;
+            o.block = s; o.pressAt = press;
+            std::vector<float> got((std::size_t)blocks * BLOCK, 0.0f);
+            std::vector<float> blk((std::size_t)BLOCK * 2, 0.0f);
+            for (int b = 0; b < blocks; ++b) {
+                const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
+                if (b == shrinkBlk) {
+                    gen.press(press);
+                    j.retargetRechase(0, L0 - S);
+                }
+                j.setPumpAt(p);
+                bool nap = false;
+                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
+                std::copy(blk.begin(), blk.begin() + (std::ptrdiff_t)BLOCK,
+                          got.begin() + (std::ptrdiff_t)b * BLOCK);
+            }
+            o.emitted = gen.live->eventsEmitted();
+            o.clamped = gen.live->lateClamped();
+            // THE REFERENCE: the placement before QBX-503 - the live
+            // catch-up over the skipped range (no live collect), the block
+            // collecting the note.
+            std::vector<float> rf((std::size_t)blocks * BLOCK, 0.0f);
+            std::vector<float> a((std::size_t)BLOCK), bb((std::size_t)BLOCK);
+            float *outs[2] = { a.data(), bb.data() };
+            for (int b = 0; b < blocks; ++b) {
+                const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
+                const std::uint32_t lag = p < s ? L0 : L0 - S;
+                if (p == s) {
+                    ref.press(press);
+                    (void)ref.proc->catchUpLive(p, rate, lag, S);
+                }
+                std::fill(a.begin(), a.end(), 0.0f); std::fill(bb.begin(), bb.end(), 0.0f);
+                ref.proc->render(nullptr, outs, BLOCK, p, true, rate, nullptr, nullptr, 0, nullptr, 0, lag);
+                std::copy(a.begin(), a.end(), rf.begin() + (std::ptrdiff_t)b * BLOCK);
+            }
+            for (std::size_t i = 0; i < got.size(); ++i) {
+                if (o.onset < 0 && got[i] != 0.0f) { o.onset = pos0 + (std::int64_t)i; o.atOnset = got[i]; }
+                if (o.refOnset < 0 && rf[i] != 0.0f) o.refOnset = pos0 + (std::int64_t)i;
+                ++o.compared;
+                if (got[i] != rf[i]) {
+                    ++o.mismatched;
+                    if (o.firstBad < 0) { o.firstBad = pos0 + (std::int64_t)i; o.badGot = got[i]; o.badWant = rf[i]; }
+                }
+            }
+            o.ran = true;
+        });
+        th.join();
+        return o;
+    };
+    const char *names[2] = { "(0) note mapped before the old material", "(1) note mapped inside the skipped range" };
+    for (int m = 0; m < 2; ++m) {
+        const Outcome o = run(m);
+        printf("  %s: ran=%d block=%lld press=%lld onset=%lld (ref %lld) at onset %.6f compared=%lld "
+               "mismatched=%lld (first at %lld: %.6f, want %.6f) emitted=%llu clamped=%llu\n",
+               names[m], (int)o.ran, (long long)o.block, (long long)o.pressAt, (long long)o.onset,
+               (long long)o.refOnset, o.atOnset, (long long)o.compared, (long long)o.mismatched,
+               (long long)o.firstBad, o.badGot, o.badWant, (unsigned long long)o.emitted,
+               (unsigned long long)o.clamped);
+        CHECK(o.ran && o.compared > 0 && o.emitted == 1, "QBX-535: the case ran, the note-on emitted once");
+        CHECK(o.refOnset == o.block,
+              "QBX-535: (reference) before QBX-503 the note's onset was the shrink block's first frame");
+        CHECK(o.onset == o.block && o.atOnset == VoiceGen::voiceAt(0) && o.clamped == 1,
+              "QBX-535: the onset is the shrink block's first frame, its first sample the attack "
+              "(clamped there, not sounded in the skipped range)");
+        CHECK(o.mismatched == 0,
+              "QBX-535: the job's output equals the pre-QBX-503 placement frame for frame");
+    }
+}
+
+// ==================================================================
 // QBX-504 (plan 61 M5, §3.2; playback invs. 44-46, 36 (b)): THE GENERATOR'S
 // HISTORY IS ITS OWN-OUTPUT RECORD. The join worker re-chases a generator at
 // lag 4800 (driven straight on twLiveJoin, as QBX-503's case), and the case
@@ -1923,10 +2095,11 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
-    // `playback_test --qbx503` runs only QBX-503's case (and QBX-504's).
+    // `playback_test --qbx503` runs only QBX-503's case (and QBX-504's, QBX-535's).
     if (argc > 1 && std::string(argv[1]) == "--qbx503") {
         runQbx503(env);
         runQbx504(env);
+        runQbx535(env);
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -13271,6 +13444,9 @@ int main(int argc, char **argv)
 
     // QBX-504 (plan 61 M5): the generator history is its own-output record.
     runQbx504(env);
+
+    // QBX-535: a shrink's skipped range does not consume the live source.
+    runQbx535(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and

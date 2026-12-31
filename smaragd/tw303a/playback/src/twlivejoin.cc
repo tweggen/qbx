@@ -399,9 +399,15 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
         // history. Beyond the bound (the slot declines), as before: the
         // history starts again at need0 (below it is MISSING: silence and a
         // fade-in) and the slot's own rule repositions it at the block.
+        // QBX-535: with the LIVE SOURCE HELD BACK through the range, as the
+        // catch-up never collected it: a live event mapped before this block
+        // lands at the block's first frame (the live source clamps it there),
+        // not in the skipped range nobody hears.
         if( proc->catchUpLiveAccepts( pos_, plan.sampleRate, lag,
                                       (length_t)( need0 - hrec_[e].frontier ) ) ) {
+            proc->holdLiveEvents( true );
             bringForward_( e, plan, need0, lag, audio::twPluginSlotProcessor::kChunkFrames );
+            proc->holdLiveEvents( false );
         } else {
             hrec_[e].restartAt( need0 );
         }

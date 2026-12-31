@@ -2272,7 +2272,9 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // performer is playing right now.
         if( events_ && ( !liveOwned_ || liveTx_.feedEnabled ) )
             events_->collect( (std::int64_t)mat, (std::int64_t)len, pageBlock_ );
-        if( liveOwned_ && liveEvents_ ) {
+        // QBX-535: not while held (a shrink's skipped range, rendered by the
+        // join worker): the block after it collects what arrived.
+        if( liveOwned_ && liveEvents_ && !holdLive_.load( std::memory_order_relaxed ) ) {
             liveBlock_.clear();
             liveEvents_->collect( (std::int64_t)mat, (std::int64_t)len, liveBlock_ );
             mergeLiveBlock_nolock( pageBlock_, liveBlock_ );
