@@ -17,6 +17,7 @@
 #include "tw/playback/twliveclock.h"
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivepump.h"
+#include "tw/playback/twlivejoin.h"
 #include "tw/playback/twlivering.h"
 #include "tw/playback/twmetronome.h"
 #include "tw/devices/capture_backend.h"
@@ -1433,6 +1434,278 @@ static void runQbx501(tw303aEnvironment &env)
     twPluginSlotProcessor::setObserverForTest(nullptr, nullptr);
 }
 
+// QBX-503 (plan 61 M4b, A5 `rechase-shrink-skipped-material-kept`; playback
+// inv. 36 (b) as amended): A SHRINK'S SKIPPED RANGE KEEPS ITS MATERIAL. The
+// join worker re-chases a generator at lag 4800; the plan SHRINKS it by S =
+// 2400 (the material jumps forward over S frames), then, 4 blocks later
+// (inside 1 s), GROWS it to 9600 - by more than S - so the job replays the
+// difference from the generator's history, reaching back into the range the
+// shrink skipped. Driven straight on twLiveJoin (stepOnce(), on a thread
+// marked live, no pump), against a REFERENCE slot of the same generator
+// rendered continuously by material position.
+//   (A) the shrink 8 blocks after the chase (on main the skipped ring indices
+//       were never written: zeros) and (A2) 60 blocks after it, past the 1 s
+//       history (on main: the material of one ring length earlier). The
+//       job's output equals the reference frame for frame (the grow's seam
+//       crossfade computed as the job computes it), the replay of the skipped
+//       range included; no frame stale; missingFrames() 0.
+//   (B) a generator whose state depends on its process() calls (a level
+//       step per call, kept: a block-size-dependent plugin), shrink only:
+//       the job's output after the shrink equals TODAY's run - the reference
+//       slot driven through the live catch-up (catchUpLive(), output
+//       discarded) - frame for frame, because the skipped range is rendered
+//       in the slot's own chunks, the catch-up's calls.
+//   (C) BEYOND THE BOUND (catchUpLive()'s test declines: the slot's run was
+//       forgotten just before the shrink's block): today's path - the history
+//       starts again at the new material (the grow's replay below it is
+//       MISSING, counted), and the slot's own rule repositions the generator
+//       there, not at the old material.
+// ==================================================================
+static void runQbx503(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-503: a shrink's skipped range keeps its material ===\n");
+    const length_t BLOCK = 1024;
+    const int      rate  = (int)env.getSRate();
+    const std::uint32_t L0 = 4800, S = 2400, LG = 9600;
+
+    // A generator whose output is a function of its MATERIAL position (and,
+    // with `mark`, of how many process() calls it has had: a plugin whose
+    // state depends on its block sizes), 0 while no note.
+    struct MatGen : CountingGen {
+        bool mark = false;
+        std::int64_t ncalls = 0;
+        std::vector<std::int64_t> *calls = nullptr;   // each call's first material frame
+        using CountingGen::process;
+        void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                     const audio::twEventList &ev, audio::twEventOut &eo,
+                     const audio::twProcessContext &ctx) override
+        {
+            CountingGen::process(in, ob, n, ev, eo, ctx);
+            ++ncalls;
+            if (calls) calls->push_back((std::int64_t)ctx.position);
+            float *const *out = ob ? ob[0] : nullptr;
+            if (!out || !ctx.has(audio::twCtxPosition)) return;
+            for (int c = 0; c < 2; ++c)
+                if (out[c])
+                    for (std::uint32_t i = 0; i < n; ++i)
+                        if (out[c][i] > 0.1f)
+                            out[c][i] = 0.25f + 1e-6f * (float)( ( ctx.position + (std::int64_t)i ) % 100000 ) +
+                                        ( mark ? 1e-3f * (float)( ncalls % 8 ) : 0.0f );
+        }
+    };
+    struct Slot {
+        std::shared_ptr<twPluginSlotProcessor> proc;
+        MatGen *gen = nullptr;
+    };
+    auto makeSlot = [&](bool mark, std::vector<std::int64_t> *calls) {
+        Slot s;
+        MatGen **g = new MatGen *(nullptr);
+        s.proc = std::make_shared<twPluginSlotProcessor>(
+            env, [g, mark, calls]() -> std::unique_ptr<twPlugin> {
+                MatGen *m = new MatGen(); m->mark = mark; m->calls = calls; *g = m;
+                return std::unique_ptr<twPlugin>(m);
+            },
+            twPluginIoLayout{ 0, 2 });
+        s.proc->setChannelCount(2);
+        s.gen = *g;
+        delete g;
+        s.proc->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+        s.proc->setLiveOwned(true);
+        return s;
+    };
+
+    struct Outcome {
+        std::int64_t  compared = 0, mismatched = 0, firstBad = -1, replayed = 0, replayBad = 0;
+        float         maxDiff = 0.0f, badGot = 0.0f, badWant = 0.0f;
+        std::uint64_t missing = 0, held = 0, regrows = 0;
+        int           resets = -1;
+        // (C): after the forget, a render call starting at the new material
+        // (the block, after the reposition's pre-roll) and none at the old.
+        bool          callAtNeed = false, callAtOld = false;
+        std::int64_t  needAtShrink = -1, matAtShrink = -1;
+        bool          ran = false;
+    };
+    // `mode`: 0 (A), 1 (A2), 2 (B), 3 (C).
+    auto run = [&](int mode) {
+        Outcome o;
+        std::thread th([&] {
+            twRtThreadGuard::markLiveThread();
+            const bool mark = mode == 2;
+            std::vector<std::int64_t> calls;
+            Slot gen = makeSlot(mark, mode == 3 ? &calls : nullptr);
+            Slot ref = makeSlot(mark, nullptr);
+            auto planp = std::make_shared<twLivePlan>();
+            twLivePlan &plan = *planp;
+            plan.blockFrames = BLOCK;
+            plan.sampleRate  = rate;
+            plan.transport.playing = true;
+            twLiveTrackPlan t;
+            t.name = "gen"; t.channels = 2; t.parent = 1;
+            t.inserts.push_back(gen.proc);
+            t.insertLin.push_back(L0);
+            plan.tracks.push_back(t);
+            twLiveTrackPlan out;
+            out.name = "out"; out.channels = 2; out.liveChildren.push_back(0);
+            plan.tracks.push_back(out);
+            plan.outputTrack = 1;
+            if (!plan.finalize()) return;
+            const std::uint32_t fade = plan.fadeFrames;
+            const std::int64_t pos0 = 480000;
+            auto pumpRsp = std::make_unique<twLiveRenderState>();
+            const twLiveRenderState &pumpRs = *pumpRsp;
+            twLiveJoin::Rechase r;
+            r.proc = gen.proc; r.lag = L0; r.channels = 2; r.track = 0; r.slot = 0;
+            std::vector<twLiveJoin::Rechase> rv{ r };
+            auto jp = std::make_unique<twLiveJoin>(plan, std::vector<char>(2, 0), std::vector<int>{}, pos0, pos0,
+                                                   pumpRs, nullptr, nullptr, nullptr, nullptr, std::move(rv));
+            twLiveJoin &j = *jp;
+            const int shrinkBlk = mode == 1 ? 60 : 8;
+            const int growBlk   = mode == 2 ? -1 : shrinkBlk + 4;
+            const int blocks    = shrinkBlk + 4 + 24;
+            const std::int64_t s = pos0 + (std::int64_t)shrinkBlk * BLOCK;
+            const std::int64_t g = growBlk >= 0 ? pos0 + (std::int64_t)growBlk * BLOCK : -1;
+            // THE JOB, block by block; its output read back below its frontier.
+            std::vector<float> got((std::size_t)blocks * BLOCK * 2, 0.0f);
+            std::vector<float> blk((std::size_t)BLOCK * 2, 0.0f);
+            for (int b = 0; b < blocks; ++b) {
+                const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
+                if (b == shrinkBlk) {
+                    if (mode == 3) { gen.proc->forgetContinuity(); calls.clear(); }
+                    j.retargetRechase(0, L0 - S);
+                }
+                if (b == growBlk) j.retargetRechase(0, LG);
+                j.setPumpAt(p);
+                bool nap = false;
+                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
+                for (int c = 0; c < 2; ++c)
+                    std::copy(blk.begin() + (std::ptrdiff_t)c * BLOCK, blk.begin() + (std::ptrdiff_t)( c + 1 ) * BLOCK,
+                              got.begin() + (std::ptrdiff_t)c * blocks * BLOCK + (std::ptrdiff_t)b * BLOCK);
+                if (mode == 3 && b == shrinkBlk)
+                    for (std::int64_t at : calls) {
+                        if (at == s - (std::int64_t)( L0 - S )) o.callAtNeed = true;
+                        if (at == s - (std::int64_t)L0) o.callAtOld = true;
+                    }
+            }
+            o.missing = j.missingFrames();
+            o.held    = j.heldFrames();
+            o.regrows = j.regrows();
+            o.resets  = gen.gen ? gen.gen->resets() : -1;
+            o.needAtShrink = s - (std::int64_t)( L0 - S );
+            o.matAtShrink  = s - (std::int64_t)L0;
+            // THE REFERENCE. (A)/(A2)/(C): the same generator rendered once,
+            // continuously, over every material position the job reads, by
+            // material (a block at a time). (B): TODAY's run of the job's
+            // generator - blocks at lag 4800, the live catch-up over the
+            // skipped range (output discarded), blocks at lag 2400.
+            const std::int64_t m0 = pos0 - (std::int64_t)LG;
+            const std::int64_t m1 = pos0 + (std::int64_t)blocks * BLOCK;
+            std::vector<float> rf((std::size_t)( m1 - m0 ) * 2, 0.0f);   // by material, (B): by position
+            std::vector<float> a((std::size_t)BLOCK), bb((std::size_t)BLOCK);
+            float *outs[2] = { a.data(), bb.data() };
+            auto keep = [&](std::int64_t at, length_t n) {
+                for (length_t i = 0; i < n && at + (std::int64_t)i < m1; ++i) {
+                    rf[(std::size_t)( at - m0 + i )] = a[(std::size_t)i];
+                    rf[(std::size_t)( m1 - m0 ) + (std::size_t)( at - m0 + i )] = bb[(std::size_t)i];
+                }
+            };
+            if (mode != 2) {
+                for (std::int64_t m = m0; m < m1; m += BLOCK) {
+                    std::fill(a.begin(), a.end(), 0.0f); std::fill(bb.begin(), bb.end(), 0.0f);
+                    ref.proc->render(nullptr, outs, BLOCK, m, true, rate);
+                    keep(m, BLOCK);
+                }
+            } else {
+                for (std::int64_t p = pos0; p < m1; p += BLOCK) {
+                    const std::uint32_t lag = p < s ? L0 : L0 - S;
+                    if (p == s) (void)ref.proc->catchUpLive(p, rate, lag, S);
+                    std::fill(a.begin(), a.end(), 0.0f); std::fill(bb.begin(), bb.end(), 0.0f);
+                    ref.proc->render(nullptr, outs, BLOCK, p, true, rate, nullptr, nullptr, 0, nullptr, 0, lag);
+                    keep(p, BLOCK);
+                }
+            }
+            auto refAt = [&](int c, std::int64_t at) -> float {
+                if (at < m0 || at >= m1) return -1.0f;
+                return rf[(std::size_t)c * (std::size_t)( m1 - m0 ) + (std::size_t)( at - m0 )];
+            };
+            // Compare. The job's frame at position p plays material p - lag(p);
+            // inside the grow's seam the job crossfades the old run's
+            // continuation (p - 2400) into the new (p - 9600), as computed here.
+            const std::int64_t from = mode == 2 ? s : pos0 + 4 * (std::int64_t)BLOCK;   // past the chase's start
+            for (int b = 0; b < blocks; ++b)
+                for (length_t i = 0; i < BLOCK; ++i) {
+                    const std::int64_t p = pos0 + (std::int64_t)b * BLOCK + (std::int64_t)i;
+                    if (p < from) continue;
+                    if (mode == 3 && p >= g) continue;   // (C) is judged by its counts
+                    for (int c = 0; c < 2; ++c) {
+                        const float v = got[(std::size_t)c * (std::size_t)blocks * BLOCK + (std::size_t)( p - pos0 )];
+                        float want;
+                        if (mode == 2) want = refAt(c, p);
+                        else {
+                            const std::uint32_t lag = p < s ? L0 : ( g < 0 || p < g ) ? L0 - S : LG;
+                            want = refAt(c, p - (std::int64_t)lag);
+                            if (g >= 0 && p >= g && p < g + (std::int64_t)fade) {
+                                const float gg = (float)( p - g ) / (float)fade;
+                                want = refAt(c, p - (std::int64_t)( L0 - S )) * ( 1.0f - gg ) + want * gg;
+                            }
+                        }
+                        ++o.compared;
+                        const std::int64_t mat = p - (std::int64_t)LG;
+                        const bool replay = g >= 0 && p >= g + (std::int64_t)fade && mat >= s - (std::int64_t)L0 &&
+                                            mat < s - (std::int64_t)( L0 - S );
+                        if (replay && c == 0) ++o.replayed;
+                        const float d = std::fabs(v - want);
+                        o.maxDiff = std::max(o.maxDiff, d);
+                        if (d != 0.0f) {
+                            ++o.mismatched;
+                            if (replay && c == 0) ++o.replayBad;
+                            if (o.firstBad < 0) { o.firstBad = p - pos0; o.badGot = v; o.badWant = want; }
+                        }
+                    }
+                }
+            o.ran = true;
+        });
+        th.join();
+        return o;
+    };
+    const char *names[4] = { "(A) shrink 8 blocks after the chase, then grow", "(A2) shrink 60 blocks after the chase (past the 1 s history), then grow",
+                             "(B) a call-dependent generator, shrink only: its run against today's",
+                             "(C) beyond the bound: the slot's run forgotten before the shrink" };
+    for (int m = 0; m < 4; ++m) {
+        const Outcome o = run(m);
+        printf("  %s: ran=%d compared=%lld mismatched=%lld (first at %lld: %.7f, want %.7f) maxDiff=%.3g "
+               "replayed=%lld replayBad=%lld missing=%llu held=%llu regrows=%llu resets=%d "
+               "callAtNeed=%d callAtOld=%d (need0 %lld, old material %lld)\n",
+               names[m], (int)o.ran, (long long)o.compared, (long long)o.mismatched, (long long)o.firstBad,
+               o.badGot, o.badWant, (double)o.maxDiff, (long long)o.replayed, (long long)o.replayBad,
+               (unsigned long long)o.missing, (unsigned long long)o.held, (unsigned long long)o.regrows,
+               o.resets, (int)o.callAtNeed, (int)o.callAtOld, (long long)o.needAtShrink, (long long)o.matAtShrink);
+        CHECK(o.ran && o.compared > 0, "QBX-503: the case ran (every block stepped and read back)");
+        if (m <= 1) {
+            CHECK(o.replayed == (std::int64_t)S && o.regrows == 1 && o.held > 0,
+                  "QBX-503 (A): the grow replays the whole range the shrink skipped");
+            CHECK(o.mismatched == 0 && o.replayBad == 0,
+                  "QBX-503 (A): the job plays the REAL material, frame for frame against a reference "
+                  "render - the skipped range's replay included (no stale frame, no hole)");
+            CHECK(o.missing == 0, "QBX-503 (A): nothing is missing (no added missingFrames)");
+            CHECK(o.resets == 1, "QBX-503 (A): the generator is chased once, by the job");
+        } else if (m == 2) {
+            CHECK(o.mismatched == 0,
+                  "QBX-503 (B): after the shrink the generator's run is TODAY's (the live catch-up's "
+                  "calls), frame for frame, for a generator that depends on its block sizes");
+        } else {
+            const std::uint64_t below = (std::uint64_t)( o.needAtShrink - ( (std::int64_t)( 8 + 4 ) * BLOCK + 480000 - (std::int64_t)LG ) );
+            CHECK(o.callAtNeed && !o.callAtOld && o.resets == 2,
+                  "QBX-503 (C): beyond the bound the slot's own rule repositions the generator at the "
+                  "NEW material (no render through the skipped range)");
+            CHECK(o.missing == below,
+                  "QBX-503 (C): beyond the bound the history starts again at the new material: the "
+                  "grow's replay below it is MISSING, every frame counted");
+            CHECK(o.mismatched == 0, "QBX-503 (C): before the grow, the real material");
+        }
+    }
+}
+
 // QBX-498 (plan 61 M0): the live-lane interleaving sweep, live_sweep.cc.
 int runLiveSweep(int argc, char **argv);
 
@@ -1448,6 +1721,12 @@ int main(int argc, char **argv)
     if (argc > 1 && std::string(argv[1]) == "--qbx501") {
         if (getenv("Q501LOG")) { ::tw::TwLog::instance().setMinLevel(::tw::LogLevel::Debug); ::tw::TwLog::instance().setConsole(true); }
         runQbx501(env);
+        printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    // `playback_test --qbx503` runs only QBX-503's case.
+    if (argc > 1 && std::string(argv[1]) == "--qbx503") {
+        runQbx503(env);
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -12786,6 +13065,9 @@ int main(int argc, char **argv)
 
     // QBX-501 (plan 61 M3): a second live arrival joins the running join.
     runQbx501(env);
+
+    // QBX-503 (plan 61 M4b): a shrink's skipped range keeps its material.
+    runQbx503(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and

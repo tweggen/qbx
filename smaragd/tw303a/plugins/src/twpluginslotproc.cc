@@ -1564,17 +1564,33 @@ void twPluginSlotProcessor::catchUpGenerator_nolock( offset_t mat, int sampleRat
 // live-owned, a call off the pump thread, an unprepared rate, no continuity,
 // or a gap that is not forward and within `maxGap`: render()'s own rule then
 // decides at the block, as it always did.
-bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
-                                         std::uint32_t lag, length_t maxGap )
+// catchUpLive()'s whole test, ONE copy (QBX-503): its bound and every
+// reason it declines, with nothing rendered.
+bool twPluginSlotProcessor::catchUpLiveAccepts_nolock( offset_t startPos, int sampleRate,
+                                                       std::uint32_t lag, length_t maxGap ) const
 {
-    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( !liveOwned_ || instances_.empty() || !haveLastEnd_ ) return false;
     if( !twRtThreadGuard::onLiveThread() ) return false;
     if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
     // render() places a generator on its material (startPos - lag, D10) and
     // an effect on the block's position.
     const offset_t at = isGenerator_ ? startPos - (offset_t)lag : startPos;
-    if( at <= lastEnd_ || at - lastEnd_ > (offset_t)maxGap ) return false;
+    return !( at <= lastEnd_ || at - lastEnd_ > (offset_t)maxGap );
+}
+
+bool twPluginSlotProcessor::catchUpLiveAccepts( offset_t startPos, int sampleRate,
+                                                std::uint32_t lag, length_t maxGap )
+{
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
+    return catchUpLiveAccepts_nolock( startPos, sampleRate, lag, maxGap );
+}
+
+bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
+                                         std::uint32_t lag, length_t maxGap )
+{
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
+    if( !catchUpLiveAccepts_nolock( startPos, sampleRate, lag, maxGap ) ) return false;
+    const offset_t at = isGenerator_ ? startPos - (offset_t)lag : startPos;
     observe( this, twSlotCall::CatchUp, lastEnd_, (length_t)( at - lastEnd_ ) );   // QBX-498
     if( isGenerator_ ) {
         ensureScratch_nolock();

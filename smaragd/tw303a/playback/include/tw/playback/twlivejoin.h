@@ -202,8 +202,10 @@ public:
     // chase either way (QBX-490, playback inv. 36 (b) as amended):
     //   SHRANK (another member's latent effect left: D moved back) - its
     //   material moves FORWARD by the difference, which the worker renders
-    //   through at its next block (the generator's live catch-up, output
-    //   discarded) and renders on at `lag`;
+    //   through at its next block and renders on at `lag`. QBX-503: with the
+    //   output KEPT in the history (a later grow replays it), within the
+    //   live catch-up's bound (catchUpLiveAccepts()); beyond it the history
+    //   starts again at the new material, and below that is missing;
     //   GREW (another member's latent arm) - its material moves BACK by the
     //   difference. The generator is not reset: it HOLDS its run while the
     //   job plays the difference again from the generator's own output (the
@@ -319,6 +321,7 @@ private:
     std::vector<std::vector<float> >           rbuf_;
     std::vector<float>                         rscratch_;
     std::vector<float *>                       rptrs_;
+    length_t                                   rstride_ = 1;   // rscratch_'s channel stride (QBX-503)
 
     // QBX-488: the lag each re-chase is rendered at now (the pump's
     // retarget) and the one the worker rendered last (worker-owned); the
@@ -337,7 +340,8 @@ private:
     // seam's crossfade (the old run's material cursor, frames done).
     // Allocated in the constructor (the pump's adoption).
     bool renderStep_( const twLivePlan &plan, bool &nap );
-    void bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag );
+    void bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag,
+                        length_t piece = 0 );
     void readHistory_( std::size_t e, offset_t mat, length_t n, float *dst, std::size_t stride,
                        bool ramp );
     // QBX-492: the arriving generators (worker state shares the vectors
