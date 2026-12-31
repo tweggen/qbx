@@ -5,14 +5,11 @@
 #include "tw/plugins/twpluginslotproc.h"
 
 #include <algorithm>
-#include <chrono>
 #include <limits>
-#include <thread>
 
 namespace {
 constexpr offset_t kNoRamp = std::numeric_limits<offset_t>::min();
 std::atomic<long> g_joins{ 0 };      // QBX-501: live members (the leak gate)
-std::atomic<long> g_jobs{ 0 };       // QBX-501: live jobs
 
 const twLiveJoin::Known *findKnown( const std::vector<twLiveJoin::Known> *k,
                                     const audio::twPluginSlotProcessor *p )
@@ -211,6 +208,18 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
                 rs_.fadeDone[slot]       = pumpRs.fadeDone[slot];
             }
         }
+    // QBX-506 (plan 61 M7): THE MEMBER'S FIELDS. Its direction (the pick
+    // rule's class: a member that re-chases a staying generator is
+    // Re-chased), its release at `want`, its deadline (O9's, accounting
+    // only: an arrival's `want`, a re-chase's the end of inv. 33's bound as
+    // the job controls it, `want` + the margin), and the processors it holds.
+    setDirection( rechase_.empty() ? twLiveDirection::Arriving : twLiveDirection::Rechased );
+    setRelease( want_ );
+    setDeadline( rechase_.empty() ? want_ : want_ + (offset_t)margin_ * (offset_t)block_ );
+    res_.assign( procs_.begin(), procs_.end() );
+    for( const Rechase &r : rechase_ )
+        if( r.proc && std::find( res_.begin(), res_.end(), r.proc.get() ) == res_.end() )
+            res_.push_back( r.proc.get() );
     pos_       = from_;
     restarts0_ = audio::twPluginSlotProcessor::restartsHonoured();
     written_.store( want_, std::memory_order_release );
@@ -500,17 +509,6 @@ bool twLiveJoin::copyRechase( std::size_t e, offset_t pos, length_t n, float *ds
                                true ) == n;
 }
 
-bool twLiveJoin::workerStep( const twLivePlan &plan )
-{
-    bool nap = false;
-    const bool more = renderStep_( plan, nap );
-    // QBX-490: ahead of the pump while a held generator plays its history
-    // (it cannot complete out of step): a short nap, outside the busy
-    // window, instead of a spin - as the tail's wait for the job.
-    if( nap ) std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
-    return more;
-}
-
 bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
 {
     // The protocol of twLiveTail::renderBlock(): busy first, THEN the state,
@@ -743,142 +741,4 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
         return false;
     }
     return true;
-}
-
-// ============================================================================
-// QBX-501: THE JOIN JOB.
-
-twLiveJoinJob::twLiveJoinJob()
-{
-    g_jobs.fetch_add( 1, std::memory_order_relaxed );
-    for( std::size_t i = 0; i < kMaxMembers; ++i ) memAt_[i].store( nullptr, std::memory_order_relaxed );
-}
-
-twLiveJoinJob::~twLiveJoinJob()
-{
-    delete slot_.exchange( nullptr, std::memory_order_acq_rel );
-    g_jobs.fetch_sub( 1, std::memory_order_relaxed );
-}
-
-long twLiveJoinJob::instancesForTest() { return g_jobs.load( std::memory_order_relaxed ); }
-
-bool twLiveJoinJob::handIn( std::shared_ptr<twLiveJoin> m, std::shared_ptr<const twLivePlan> plan )
-{
-    if( !m || !plan || slotFull() ) return false;
-    if( handed_.load( std::memory_order_relaxed ) >= kMaxMembers ) return false;
-    HandIn *h  = new HandIn;
-    h->member  = std::move( m );
-    h->plan    = std::move( plan );
-    h->stepsAt = steps_.load( std::memory_order_acquire );
-    HandIn *expect = nullptr;
-    if( !slot_.compare_exchange_strong( expect, h, std::memory_order_acq_rel ) ) {
-        delete h;
-        return false;
-    }
-    handed_.fetch_add( 1, std::memory_order_relaxed );
-    return true;
-}
-
-std::unique_ptr<twLiveJoinJob::HandIn> twLiveJoinJob::reclaim()
-{
-    HandIn *h = slot_.exchange( nullptr, std::memory_order_acq_rel );
-    if( h ) handed_.fetch_sub( 1, std::memory_order_relaxed );
-    return std::unique_ptr<HandIn>( h );
-}
-
-bool twLiveJoinJob::allFinished() const
-{
-    if( slotFull() ) return false;
-    const std::size_t n = members();
-    for( std::size_t i = 0; i < n; ++i ) {
-        const twLiveJoin *m = memAt_[i].load( std::memory_order_acquire );
-        if( m && !m->finished() ) return false;
-    }
-    return true;
-}
-
-bool twLiveJoinJob::workerActive() const
-{
-    if( slotFull() ) return true;
-    const std::size_t n = members();
-    for( std::size_t i = 0; i < n; ++i ) {
-        const twLiveJoin *m = memAt_[i].load( std::memory_order_acquire );
-        if( m && m->state() == twLiveJoin::State::Running ) return true;
-    }
-    return false;
-}
-
-void twLiveJoinJob::workerCancel()
-{
-    std::unique_ptr<HandIn> h = reclaim();
-    if( h && h->member ) h->member->cancel();
-    const std::size_t n = members();
-    for( std::size_t i = 0; i < n; ++i )
-        if( twLiveJoin *m = memAt_[i].load( std::memory_order_acquire ) ) m->cancel();
-}
-
-std::uint64_t twLiveJoinJob::workerProgress() const
-{
-    std::uint64_t p = claims();
-    const std::size_t n = members();
-    for( std::size_t i = 0; i < n; ++i )
-        if( const twLiveJoin *m = memAt_[i].load( std::memory_order_acquire ) ) p += m->framesRendered();
-    return p;
-}
-
-// WORKER: at a step boundary, take the member waiting in the slot.
-void twLiveJoinJob::claim_()
-{
-    if( !slotFull() ) return;
-    std::unique_ptr<HandIn> h( slot_.exchange( nullptr, std::memory_order_acq_rel ) );
-    if( !h ) return;
-    const std::size_t n = n_.load( std::memory_order_relaxed );
-    if( n >= kMaxMembers || !h->member || !h->member->claim() ) return;   // cancelled first: dropped
-    const std::uint64_t lag = steps_.load( std::memory_order_relaxed ) - h->stepsAt;
-    std::uint64_t mx = maxLag_.load( std::memory_order_relaxed );
-    while( lag > mx && !maxLag_.compare_exchange_weak( mx, lag, std::memory_order_relaxed ) ) {}
-    lagSum_.fetch_add( lag, std::memory_order_relaxed );
-    mem_[n]  = std::move( h->member );
-    plan_[n] = std::move( h->plan );
-    memAt_[n].store( mem_[n].get(), std::memory_order_release );
-    n_.store( n + 1, std::memory_order_release );
-    claims_.fetch_add( 1, std::memory_order_relaxed );
-}
-
-bool twLiveJoinJob::workerStep( const twLivePlan & )
-{
-    claim_();
-    const std::size_t n = n_.load( std::memory_order_relaxed );
-    bool any = false, napped = false;
-    // Class 0: members with re-chases (staying generators); class 1: arrivals.
-    for( int cls = 0; cls < 2; ++cls ) {
-        std::size_t cand = 0;
-        for( std::size_t i = 0; i < n; ++i )
-            if( mem_[i] && mem_[i]->state() == twLiveJoin::State::Running &&
-                ( mem_[i]->rechases().empty() ? 1 : 0 ) == cls )
-                ++cand;
-        if( cand == 0 ) continue;
-        any = true;
-        for( std::size_t k = 0; k < n; ++k ) {
-            const std::size_t i = ( rr_[cls] + 1 + k ) % n;
-            twLiveJoin *m = mem_[i].get();
-            if( !m || m->state() != twLiveJoin::State::Running ||
-                ( m->rechases().empty() ? 1 : 0 ) != cls )
-                continue;
-            bool nap = false;
-            (void)m->stepOnce( *plan_[i], nap );
-            if( nap ) { napped = true; continue; }
-            rr_[cls] = i;
-            steps_.fetch_add( 1, std::memory_order_acq_rel );
-            return true;
-        }
-    }
-    if( napped ) {
-        // Every running member only waits ahead of the pump: a short nap,
-        // outside every busy window (as twLiveJoin::workerStep()'s).
-        std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
-        return true;
-    }
-    (void)any;
-    return slotFull();
 }

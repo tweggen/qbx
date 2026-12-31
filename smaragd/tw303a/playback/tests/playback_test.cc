@@ -1005,7 +1005,7 @@ static void runQbx501(tw303aEnvironment &env)
     auto run = [&](int mode) {
         Outcome o;
         if (getenv("Q501MODE") && atoi(getenv("Q501MODE")) != mode) return o;
-        const long j0 = twLiveJoin::instancesForTest(), jj0 = twLiveJoinJob::instancesForTest();
+        const long j0 = twLiveJoin::instancesForTest(), jj0 = twLiveJob::instancesForTest();
         {
             twEngineClock clock;
             twLiveMixRing ring;
@@ -1284,7 +1284,7 @@ static void runQbx501(tw303aEnvironment &env)
             pumpp = nullptr;
         }
         o.joinsLeft = twLiveJoin::instancesForTest() - j0;
-        o.jobsLeft  = twLiveJoinJob::instancesForTest() - jj0;
+        o.jobsLeft  = twLiveJob::instancesForTest() - jj0;
         return o;
     };
     twPluginSlotProcessor::setObserverForTest(+obsFn, &obs);
@@ -1442,7 +1442,7 @@ static void runQbx501(tw303aEnvironment &env)
 // 2400 (the material jumps forward over S frames), then, 4 blocks later
 // (inside 1 s), GROWS it to 9600 - by more than S - so the job replays the
 // difference from the generator's history, reaching back into the range the
-// shrink skipped. Driven straight on twLiveJoin (stepOnce(), on a thread
+// shrink skipped. Driven straight on twLiveJoin (memberStep(), on a thread
 // marked live, no pump), against a REFERENCE slot of the same generator
 // rendered continuously by material position.
 //   (A) the shrink 8 blocks after the chase (on main the skipped ring indices
@@ -1578,7 +1578,7 @@ static void runQbx503(tw303aEnvironment &env)
                 if (b == growBlk) j.retargetRechase(0, LG);
                 j.setPumpAt(p);
                 bool nap = false;
-                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.memberStep(plan, nap) || nap) return;
                 if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
                 for (int c = 0; c < 2; ++c)
                     std::copy(blk.begin() + (std::ptrdiff_t)c * BLOCK, blk.begin() + (std::ptrdiff_t)( c + 1 ) * BLOCK,
@@ -1820,7 +1820,7 @@ static void runQbx535(tw303aEnvironment &env)
                 }
                 j.setPumpAt(p);
                 bool nap = false;
-                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.memberStep(plan, nap) || nap) return;
                 if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
                 std::copy(blk.begin(), blk.begin() + (std::ptrdiff_t)BLOCK,
                           got.begin() + (std::ptrdiff_t)b * BLOCK);
@@ -1989,7 +1989,7 @@ static void runQbx504(tw303aEnvironment &env)
                 if (mode == 1 && b == growBlk) j.retargetRechase(0, LG);
                 j.setPumpAt(p);
                 bool nap = false;
-                if (!j.stepOnce(plan, nap) || nap) return;
+                if (!j.memberStep(plan, nap) || nap) return;
                 if (!j.copyRechase(0, p, BLOCK, blk.data(), (std::size_t)BLOCK, /*running=*/true)) return;
                 if (b == 0) o.start = (std::int64_t)h->floor;
                 if ((std::int64_t)h->frontier < o.lastFront || (std::int64_t)h->floor < lastFloor)
@@ -2035,7 +2035,7 @@ static void runQbx504(tw303aEnvironment &env)
                     const std::int64_t p = pos0 + (std::int64_t)b * BLOCK;
                     j.setPumpAt(p);
                     bool nap = false;
-                    if (!j.stepOnce(plan, nap) || nap) return;
+                    if (!j.memberStep(plan, nap) || nap) return;
                 }
                 o.longFloorLag = (std::int64_t)( h->frontier - h->floor );
             }
@@ -2220,7 +2220,7 @@ static void runQbx505(tw303aEnvironment &env)
             if (b == growBlk) j.retargetRechase(0, LG);
             j.setPumpAt(p);
             bool nap = false;
-            if (!j.stepOnce(plan, nap) || nap) return;
+            if (!j.memberStep(plan, nap) || nap) return;
             if (b < growBlk) continue;
             if (rec->readAhead(p, BLOCK, blk.data(), (std::size_t)BLOCK, 2, j.want(), j.written(), true) != BLOCK)
                 return;
@@ -13026,7 +13026,7 @@ int main(int argc, char **argv)
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerFirst);
                     sim.charge = true;
-                } else if (tail && tail->workerActive() && o.workerStep > 0) {
+                } else if (tail && tail->memberReady() && o.workerStep > 0) {
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerStep);
                     sim.charge = true;
