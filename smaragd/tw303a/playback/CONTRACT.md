@@ -2560,8 +2560,8 @@ Invariants:
     (QBX-504) holds it: the generator history became its own-output record
     (a material record, inv. 36 (b)) with no re-pin - the sweep matches its
     baseline (134 cells, 62 pass, 72 failing as pinned, 0 shadow
-    disagreements) and its log is byte for byte a pre-M5 build's but for the
-    one cell M4b flipped; `playback_test`'s QBX-486..503 measurements
+    disagreements) and its log is byte for byte a pre-M4b build's but for
+    the one cell M4b flipped, which matches its pin; `playback_test`'s QBX-486..503 measurements
     (`heldFrames`, `missingFrames`, every count) print the same.
 40. THE PUMP NEVER BLOCKS ON A PLUGIN RESOURCE IT DOES NOT OWN (plan 61 O8,
     the author-backed `pump-never-blocks-on-plugin`, §3.6) - HOLDS (counted
