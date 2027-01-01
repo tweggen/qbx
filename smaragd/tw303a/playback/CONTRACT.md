@@ -2218,7 +2218,16 @@ Invariants:
     (`seekRunsAbandoned`); a second seek first - a new seek run for the newer
     ticket. An unticketed request (a re-root's seek, a caller that moves the
     engine without `setGlobalLocatorPos()`) keeps (a)'s rules, the seek's own
-    request keeping the queued run while a tail is in flight. Counters:
+    request keeping the queued run while a tail is in flight. A WRAP TAKES
+    NO TICKET (QBX-543; the author, "accept, gate the rest"): it keeps
+    (a) and (d), the clock moving back; with a cheap chase every live track
+    is gapless at it, with a tail in flight and after a take-back
+    (`live_handback_wrap_staying` (R), (D), (B)), and a wrap whose chase
+    outlasts the pump's slack is the not-ready-in-time case above,
+    ACCEPTED (measured with a 60 ms chase: every live track silent 2048 -
+    3072 frames, with or without a tail; the sweep's `departing.*.wrap` and
+    `takenback.steady.wrap` show it as pump class, plan 61 §7
+    sweep-model-limits). Counters:
     `LiveGraphPump::seekRuns() seekRunsAdopted() seekRunsLate()
     seekRunsAbandoned() seekRunUnplayed()`. Gates: `live_handback_short_seek_back`
     (R) both tracks armed, back 1536; (S) a tail in flight, back 1536; (T)

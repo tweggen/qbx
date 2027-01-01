@@ -93,6 +93,16 @@
 //     the distance test (the sweep stamps the target, not target + one
 //     callback) and paid the seek's re-chase, P4=5802 (D2). With the seek
 //     run all four pass. No other cell moved: 138 cells, 66 pass, 72 fail.
+//  QBX-543 (plan 61 §3.7 case 2, §7 sweep-model-limits): A SWEEP-MODEL
+//     LIMIT, no cell moved. departing.{posted,inblock,complete}.wrap and
+//     takenback.steady.wrap meet the old run's queued future entries for
+//     9 pulls at the wrap: the heavy departing member's tail restart (4 s
+//     pre-roll at 20x) on the pump, before the run switch - pump class, so
+//     P2 does not count it (pump.steady.wrap starves instead, futurePulls 0).
+//     In the product a wrap takes no seek ticket and is gapless for every
+//     live track with a cheap chase, tail or take-back
+//     (live_handback_wrap_staying); a chase longer than the pump's slack is
+//     the accepted not-ready-in-time case, with or without a tail.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -210,10 +220,10 @@
     { "departing.inblock.seek", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
     { "departing.inblock.seek.timeout", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "departing.complete.seek", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
-    { "departing.posted.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
-    { "departing.inblock.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
+    { "departing.posted.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },   // QBX-543: sweep-model limit (future pulls, pump class)
+    { "departing.inblock.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },   // QBX-543: sweep-model limit (future pulls, pump class)
     { "departing.inblock.wrap.timeout", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
-    { "departing.complete.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
+    { "departing.complete.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },   // QBX-543: sweep-model limit (future pulls, pump class)
     { "departing.posted.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "departing.inblock.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "departing.complete.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -230,4 +240,4 @@
     { "takenback.steady.aligngrow", "P1=0 P2=0/0/0 P3=2 P4=7081 lock=0 to=0" },
     { "takenback.steady.alignshrink", "P1=0 P2=0/0/0 P3=0 P4=881 lock=0 to=0" },
     { "takenback.steady.seek", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
-    { "takenback.steady.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
+    { "takenback.steady.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },   // QBX-543: sweep-model limit (future pulls, pump class)

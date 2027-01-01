@@ -1394,6 +1394,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # QBX-487 (playback inv. 34 as amended): a wrap after the
                   # claim, seen coming, leaves the departing track no gap.
                   live_handback_wrap_claim
+                  # QBX-543 (playback inv. 34 (d)): a wrap with a tail in
+                  # flight or taken back, every live track measured.
+                  live_handback_wrap_staying
                   # QBX-438 (shell inv. 97 item 3 (g)/(h)): a flip of one
                   # top-level track drops and doubles no other live track
                   # (per-channel one-note windows, held pages, a folder, D
