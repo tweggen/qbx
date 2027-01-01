@@ -869,6 +869,13 @@ private:
     std::uint64_t seekPendingTicket_ = 0;
     std::int64_t  seekArmedNs_       = 0;
     std::uint64_t seekAdoptSeq_      = 0;
+    // The seek's reposition, owed from the wake that read its ticket until a
+    // wake makes it (one that returns early - a torn clock - keeps it), and
+    // the seek run armed in that wake already, before any render (the RT
+    // may adopt it while this wake renders), so applyReposition() starts
+    // none of its own for it.
+    bool          seekRepositionOwed_ = false;
+    bool          seekRunFresh_       = false;
     std::atomic<std::uint64_t> seekRuns_{ 0 }, seekRunsAdopted_{ 0 }, seekRunsLate_{ 0 },
                                seekRunsAbandoned_{ 0 }, seekRunUnplayed_{ 0 };
     // The clock as the pump reads it: the engine's, or while a seek run is

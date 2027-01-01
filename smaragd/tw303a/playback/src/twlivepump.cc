@@ -282,10 +282,11 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
         // RT not jumped yet), a run that drops the queue is ANOTHER SEEK RUN
         // for the same ticket: the old run plays on until the jump. Its
         // unplayed frames are counted at the adoption, not served again.
-        if( seekPending_ ) {
+        if( seekPending_ && !seekRunFresh_ ) {
             ring_.beginSeekRun( ++runId_, seekPendingTicket_ );
             seekRuns_.fetch_add( 1, std::memory_order_relaxed );
         }
+        seekRunFresh_ = false;
         const std::uint64_t unplayed = seekPending_ ? 0 : ring_.setRunCounting( ++runId_, first );
         if( unplayed > 0 ) {
             if( !replayOwed_ ) {
@@ -917,7 +918,7 @@ bool LiveGraphPump::renderOneBlock_()
     // target, whatever the clock reads: armed as a seek run (the RT has not
     // jumped yet), or - the RT jumped before this wake saw the request, or
     // the seek run was never adopted - a reposition at the real clock.
-    bool seekAt = false;   // this wake repositions for a seek (armed or at the clock)
+    bool seekAt = false;   // this wake read a seek to reposition for (armed or at the clock)
     {
         std::uint64_t tk = 0;
         offset_t      at = 0;
@@ -931,9 +932,11 @@ bool LiveGraphPump::renderOneBlock_()
         const std::int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch() ).count();
         if( !playing ) {
-            seekSeenTicket_ = tk;
-            seekPending_    = false;
-            seekAdoptSeq_   = 0;
+            seekSeenTicket_      = tk;
+            seekPending_         = false;
+            seekAdoptSeq_        = 0;
+            seekRepositionOwed_  = false;
+            seekRunFresh_        = false;
         } else if( tk != 0 && tk != seekSeenTicket_ ) {
             seekSeenTicket_ = tk;
             seekAt          = true;
@@ -941,11 +944,21 @@ bool LiveGraphPump::renderOneBlock_()
             if( ring_.lastAdoptedTicket() >= tk ) {
                 seekPending_ = false;
                 seekRunsLate_.fetch_add( 1, std::memory_order_relaxed );
+                TW_LOGI( "playback", "[live] seek %llu to %lld: the RT jumped first; a "
+                         "reposition at the clock", (unsigned long long)tk, (long long)at );
             } else {
                 seekPending_       = true;
                 seekPendingAt_     = at < 0 ? 0 : at;
                 seekPendingTicket_ = tk;
                 seekArmedNs_       = nowNs;
+                // ARMED AT ONCE, before this wake renders anything (a tail
+                // restart or a chase at the target takes a callback or more):
+                // the RT adopts it at its jump and starves until the entries
+                // land (plan 61 §3.7, not ready in time, case 2), rather
+                // than finding nothing armed and costing a second reposition.
+                ring_.beginSeekRun( ++runId_, tk );
+                seekRuns_.fetch_add( 1, std::memory_order_relaxed );
+                seekRunFresh_ = true;
             }
         } else if( seekPending_ ) {
             std::uint64_t cs = 0;
@@ -954,10 +967,14 @@ bool LiveGraphPump::renderOneBlock_()
                 seekRunsAdopted_.fetch_add( 1, std::memory_order_relaxed );
                 seekPending_  = false;
                 seekAdoptSeq_ = cs != 0 ? cs : 1;
+                TW_LOGD( "playback", "[live] seek %llu: its seek run adopted at clock seq %llu",
+                         (unsigned long long)seekPendingTicket_, (unsigned long long)cs );
             } else if( ring_.lastAdoptedTicket() >= seekPendingTicket_ ) {
                 // The RT made this jump (or a later one) before the seek run
                 // was armed: too late, the real clock from here, at once.
                 seekRunsLate_.fetch_add( 1, std::memory_order_relaxed );
+                TW_LOGI( "playback", "[live] seek %llu: the RT jumped before its seek run was "
+                         "armed; a reposition at the clock", (unsigned long long)seekPendingTicket_ );
                 seekPending_  = false;
                 seekAdoptSeq_ = 0;
                 seekAt        = true;
@@ -966,6 +983,9 @@ bool LiveGraphPump::renderOneBlock_()
                 // Never adopted (or its run disarmed by a later restart that
                 // was not a seek's): the real clock from here, at once.
                 seekRunsAbandoned_.fetch_add( 1, std::memory_order_relaxed );
+                TW_LOGI( "playback", "[live] seek %llu: its seek run %s; a reposition at the "
+                         "clock", (unsigned long long)seekPendingTicket_,
+                         ring_.seekArmed() ? "not adopted in time" : "disarmed" );
                 seekPending_  = false;
                 seekAdoptSeq_ = 0;
                 seekAt        = true;
@@ -975,6 +995,7 @@ bool LiveGraphPump::renderOneBlock_()
             const twEnginePosition r = clock_.read();
             if( r.valid() && !r.torn && r.seq >= seekAdoptSeq_ ) seekAdoptSeq_ = 0;
         }
+        if( seekAt ) seekRepositionOwed_ = true;
     }
 
     if( playing ) {
@@ -1032,12 +1053,13 @@ bool LiveGraphPump::renderOneBlock_()
 
             if( !havePos_ ) {
                 want = nf;
-            } else if( seekAt ) {
+            } else if( seekRepositionOwed_ ) {
                 // QBX-538: A SEEK, by its ticket (plan 61 §3.7): at the
                 // target while the seek run is armed (the clock reads it), or
                 // at the real clock when the RT jumped first - by however
                 // little. Neither keeps the queue nor the timeline.
-                tailSeekExpected_ = false;
+                tailSeekExpected_   = false;
+                seekRepositionOwed_ = false;
                 reposition = true;
                 want       = nf;
             } else if( nextPos_ < nf ) {
@@ -2158,10 +2180,17 @@ bool LiveGraphPump::restartTailOnPump( offset_t at, bool handOff, bool seekMade 
     // which the pump's next wake restarts the tail for - not a run to render
     // on to there.
     const offset_t Kc = (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames;
+    // QBX-538 (plan 61 §3.7): at a seek run's target the RT jumps to `at`
+    // and its clock reads one callback past it, so three blocks - the
+    // frontier a restart at the real clock reaches; and once the RT has
+    // adopted the seek (during this restart, a heavy member's chase), the
+    // REAL clock, not the target the pump paces on until it sees that.
+    const bool seekRun = seekPending_ && at == seekPendingAt_;
     auto needNow = [&]() -> length_t {
-        offset_t n = 2 * (offset_t)blk;
-        twEnginePosition p = readClock_();
-        if( p.torn ) p = readClock_();
+        offset_t n = ( seekRun ? 3 : 2 ) * (offset_t)blk;
+        const bool jumped = seekRun && ring_.lastAdoptedTicket() >= seekPendingTicket_;
+        twEnginePosition p = jumped ? clock_.read() : readClock_();
+        if( p.torn ) p = jumped ? clock_.read() : readClock_();
         if( p.valid() && (offset_t)p.nextFrame > at &&
             !( tailSeekExpected_ && (offset_t)p.nextFrame - at > Kc ) )
             n = std::max<offset_t>( n, (offset_t)p.nextFrame - at + 3 * (offset_t)blk );

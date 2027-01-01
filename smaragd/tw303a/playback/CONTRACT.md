@@ -2195,7 +2195,11 @@ Invariants:
     as the target (`readClock_()`: the pace, lateness, a move back, a tail
     restart's reach and a chase's account all read T). Any other reposition
     that drops the queue meanwhile starts another seek run for the same
-    ticket. THE ADOPTION: after the callback in which the engine adopted the
+    ticket. The seek run is armed at the top of the wake that read the
+    ticket, before its work (a tail restart, a chase at T) - armed after it,
+    2 of 4 seeks in `live_handback_seek_restart` missed the jump - and a tail
+    restarted at the target renders three blocks past it (by the real clock
+    if the RT adopted meanwhile). THE ADOPTION: after the callback in which the engine adopted the
     ticket - its live mix and its clock stamp done - twSpeaker calls
     `twLiveMixRing::adoptSeek(ticket, clockSeq)`: the armed run of that
     ticket becomes the current run (the claim word moves with it), so from

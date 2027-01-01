@@ -1139,7 +1139,14 @@ CLOCK at T (every reading of the clock the pump makes answers T): it covers
 [T, T + lead) and idles, and the real clock, still on the old timeline, is
 not read as lateness or as a move. A reposition that must drop what is
 queued while the seek run is armed (an arm's plan) starts another seek run
-for the same ticket.
+for the same ticket. The seek run is ARMED at the top of that wake, before
+anything is rendered: the wake's own work (a tail restart at T, a heavy
+chase) can outlast a callback, and a run armed only after it would miss the
+jump (measured: 2 of 4 seeks in `live_handback_seek_restart` when it was
+armed in `applyReposition()`, each costing a second restart). A tail
+restarted at a seek run's target renders three blocks past T, the frontier
+a restart at the real clock (T plus one callback) reaches, and further if
+the RT has adopted meanwhile (by the real clock, not the target).
 
 **The adoption (RT).** After the callback in which the engine adopted the
 ticket - after its live mix, which played the old run at the old position,
@@ -1162,7 +1169,7 @@ and never a second renderer:
    old run still has for its new position: silence or a drop until the new
    run lands.
 2. The seek run is armed, but its first entries are not committed when the
-   RT adopts (a heavy chase at T): the RT starves until they land; entries
+   RT adopts (a heavy chase at T, rendered after the arm): the RT starves until they land; entries
    for positions it has passed are dropped, and the pump's usual catch-up
    or fell-behind rule follows from the real clock.
 3. The old queue runs dry before the adoption (the pre-render outlasts the
