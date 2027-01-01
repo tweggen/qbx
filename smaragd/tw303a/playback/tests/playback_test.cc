@@ -2380,6 +2380,327 @@ static void runQbx505(tw303aEnvironment &env)
 // QBX-498 (plan 61 M0): the live-lane interleaving sweep, live_sweep.cc.
 int runLiveSweep(int argc, char **argv);
 
+// ==================================================================
+// QBX-544 (plan 61 §3.7, playback inv. 34 (5)): THE SEEK RUN'S NOT-READY
+// CASES, FORCED. The pump, the ring and the RT's stream consumption are
+// stepped as L1a T2s steps them (no sleep, no racing thread, except the one
+// real wait case 4 needs for kSeekAdoptMaxMs); the RT's callback that adopts
+// a ticketed seek is modelled as the sweep's seekback event models it: the
+// jump (the clock stamped at the target), then twLiveMixRing::adoptSeek()
+// (twSpeaker::adoptLiveSeek_()), then the pump's wake, then the live pull.
+// The input is a STREAM source (isStream(), QBX-530's rewind() recorded)
+// whose frames are a pure function of position (rampAt), so every frame the
+// RT plays is either silent or provably the material of its own position.
+//   (3) THE OLD QUEUE RUNS DRY BEFORE THE JUMP: the RT HOLDS the armed seek
+//       run's entries (silence, kept, counted starved) until it adopts; the
+//       gap is exactly the frames past the old queue's end, and from the jump
+//       the seek run plays gapless from its target.
+//   (4) THE RT NEVER ADOPTS: no wake before kSeekAdoptMaxMs gives up; the
+//       first wake after it drops the seek run (seekRunsAbandoned) and
+//       repositions at the real clock; from that callback on, gapless on the
+//       old timeline, and the seek run's material is never played.
+//   (5) A SECOND SEEK FIRST: a seek run is armed for each ticket, the first
+//       one's entries dropped; an adoption of the first ticket switches
+//       nothing (the run stays the old one, the second still armed) until
+//       the second is adopted, gapless from its target. (5b) the RT adopts
+//       the second ticket only.
+//   (R) QBX-530 ACROSS A SEEK RUN (§3.7 "Limits"): the old run's unplayed
+//       frames at the adoption are counted (seekRunUnplayed, exactly) and
+//       NOT served again (no restart replay, no rewind of the input).
+// ==================================================================
+namespace {
+class SeekRampStream : public twLiveInputSource {
+public:
+    std::size_t pull(float *const *out, std::size_t channels, std::size_t frames,
+                     offset_t pos) override
+    {
+        for (std::size_t c = 0; c < channels; ++c)
+            for (std::size_t i = 0; i < frames; ++i)
+                out[c][i] = rampAt((std::int64_t)pos + (std::int64_t)i);
+        return frames;
+    }
+    bool isStream() const override { return true; }
+    std::size_t rewind(std::uint64_t, std::uint64_t) override { ++rewinds; return 0; }
+    std::atomic<int> rewinds{ 0 };
+};
+}  // namespace
+
+static void runQbx544(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-544: the seek run's not-ready cases (plan 61 §3.7, 3-5 and QBX-530) ===\n");
+    const length_t BLOCK = 1024;
+    const length_t LEAD  = 2 * BLOCK;
+    const int      rate  = (int)env.getSRate();
+    const std::int64_t P0 = 480000;
+
+    struct Out {
+        bool ran = false;
+        // counters (deltas over the case)
+        std::uint64_t seekRuns = 0, adopted = 0, late = 0, abandoned = 0, unplayed = 0;
+        std::uint64_t replays = 0, restartUnplayed = 0;
+        int           rewinds = 0;
+        // the RT's account
+        std::int64_t  wrong = 0;             // a frame neither silent nor its position's material
+        std::int64_t  silentBefore = 0;      // silent frames before the case's event
+        std::int64_t  silentWindow = 0;      // silent frames inside the window the case allows
+        std::int64_t  silentAfter = 0;       // silent frames after the window
+        std::int64_t  heldPulls = 0, heldPullsAfter = 0;
+        std::int64_t  starvedDelta = 0;
+        std::int64_t  expectGap = -1;        // the gap §3.7 gives for the case
+        std::int64_t  expectUnplayed = -1;
+        std::int64_t  seekMaterial = 0;      // frames of the seek run's material played (case 4)
+        // case 4
+        std::uint64_t abandonedBeforeWait = 0;
+        long long     wallMs = 0;
+        // case 5
+        bool          nothingSwitched = false;
+    };
+
+    // mode 3, 4, 5 (adopt first then second), 6 (5b: second only), 7 (R)
+    auto run = [&](int mode) {
+        Out o;
+        std::thread th([&] {
+            const auto wall0 = std::chrono::steady_clock::now();
+            auto input = std::make_shared<SeekRampStream>();
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->leadFrames  = LEAD;
+            plan->outputTrack = 0;
+            plan->transport.playing = true;
+            {
+                twLiveTrackPlan t;
+                t.name = "ramp"; t.channels = 1; t.input = input;
+                plan->tracks.push_back(std::move(t));
+            }
+            if (!plan->finalize()) return;
+            twLiveMixRing   ring;
+            twLiveMixReader reader;
+            twLiveMixState  fade;
+            ring.reset(1, (std::uint32_t)BLOCK, plan->requiredRingDepth());
+            twEngineClock clock;
+            LiveGraphPump pump(ring, clock);
+            pump.setPlan(plan);
+            std::vector<float> out((std::size_t)BLOCK, 0.0f);
+            float *outs[1] = { out.data() };
+            twLiveMixGate g; g.haveRoot = true;
+            std::int64_t want = P0;
+            int phase = 0;   // 0 before the event, 1 inside the window, 2 after it
+            std::int64_t seekT = -1;   // the seek run's target whose material must not play (4)
+            auto wake = [&] { while (pump.renderOneBlock()) {} };
+            auto consume = [&] {
+                std::fill(out.begin(), out.end(), 0.0f);
+                g.wantPos = want;
+                twLiveStreamStats st;
+                twlive::mixStream(outs, 1, (std::size_t)BLOCK, want, g, ring, reader, fade, st);
+                if (st.seekHeld) { ++o.heldPulls; if (phase == 2) ++o.heldPullsAfter; }
+                for (length_t k = 0; k < BLOCK; ++k) {
+                    const std::int64_t p = want + (std::int64_t)k;
+                    if (out[k] == 0.0f) {
+                        (phase == 0 ? o.silentBefore : phase == 1 ? o.silentWindow : o.silentAfter)++;
+                    } else if (out[k] != rampAt(p)) {
+                        ++o.wrong;
+                        if (seekT >= 0) ++o.seekMaterial;
+                    }
+                }
+                want += (std::int64_t)BLOCK;
+            };
+            // One RT callback on the timeline it is on.
+            auto step = [&] { clock.stamp(want - (std::int64_t)BLOCK, want, 0); wake(); consume(); };
+            // The callback that made the jump numbered `tk` to `to`.
+            auto jump = [&](std::int64_t to, std::uint64_t tk) {
+                want = to;
+                clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+                ring.adoptSeek(tk, clock.read().seq);
+                wake();
+                consume();
+            };
+            // The end of the current run's queue, and its frames the RT has
+            // not reached (from `want` on).
+            auto oldQueue = [&](std::int64_t &end, std::int64_t &ahead) {
+                end = want; ahead = 0;
+                twLiveRingEntry e;
+                for (std::uint32_t i = 0; i < ring.capacity() && ring.peekAt(i, e); ++i) {
+                    if (e.runId != ring.currentRun()) continue;
+                    const std::int64_t eEnd = e.startPos + (std::int64_t)e.frames;
+                    end = std::max(end, eEnd);
+                    if (e.startPos >= want) ahead += (std::int64_t)e.frames;
+                }
+            };
+            const std::uint64_t sr0 = pump.seekRuns(), ad0 = pump.seekRunsAdopted(),
+                                la0 = pump.seekRunsLate(), ab0 = pump.seekRunsAbandoned(),
+                                un0 = pump.seekRunUnplayed(), rp0 = pump.restartReplays(),
+                                ru0 = pump.restartUnplayedFrames();
+            for (int i = 0; i < 16; ++i) step();
+            const std::uint64_t rp1 = pump.restartReplays(), ru1 = pump.restartUnplayedFrames();
+            const int rw1 = input->rewinds.load();
+            const std::int64_t starved0 = (std::int64_t)ring.starvedFrames();
+            if (mode == 3 || mode == 4) {
+                const std::int64_t T = want - 437;
+                pump.requestSeekTo((offset_t)T, 1);
+                phase = 1;
+                std::int64_t end = 0, ahead = 0;
+                oldQueue(end, ahead);
+                // The RT plays on the old timeline past the old queue's end:
+                // the pump's wakes see the seek pending and cover [T, T + lead).
+                const int K = (int)((end - want) / BLOCK) + 3;
+                for (int i = 0; i < K; ++i) step();
+                o.expectGap = want - end;
+                if (mode == 3) {
+                    o.wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - wall0).count();
+                    o.starvedDelta = (std::int64_t)ring.starvedFrames() - starved0;
+                    phase = 2;
+                    jump(T, 1);
+                    for (int i = 0; i < 16; ++i) step();
+                } else {
+                    o.abandonedBeforeWait = pump.seekRunsAbandoned() - ab0;
+                    o.wallMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - wall0).count();
+                    o.starvedDelta = (std::int64_t)ring.starvedFrames() - starved0;
+                    std::this_thread::sleep_for(
+                        std::chrono::milliseconds(LiveGraphPump::kSeekAdoptMaxMs + 50));
+                    // The first callback after kSeekAdoptMaxMs: its wake gives up.
+                    seekT = T;
+                    clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+                    wake();
+                    phase = 2;
+                    consume();
+                    for (int i = 0; i < 16; ++i) step();
+                }
+            } else if (mode == 5 || mode == 6) {
+                const std::int64_t T1 = want - 437;
+                pump.requestSeekTo((offset_t)T1, 1);
+                phase = 1;
+                step();   // its wake arms the first seek run
+                const std::int64_t T2 = want + 2 * (std::int64_t)rate + 137;
+                pump.requestSeekTo((offset_t)T2, 2);
+                const std::uint64_t oldRun = ring.currentRun();
+                step();   // its wake arms the second, the first run's entries dropped
+                const std::uint64_t armed2 = ring.armedSeekRun();
+                if (mode == 5) {
+                    jump(T1, 1);
+                    step();
+                    o.nothingSwitched = ring.currentRun() == oldRun && armed2 != 0 &&
+                                        ring.armedSeekRun() == armed2 &&
+                                        ring.lastAdoptedTicket() == 1;
+                } else {
+                    o.nothingSwitched = true;
+                }
+                phase = 2;
+                jump(T2, 2);
+                for (int i = 0; i < 16; ++i) step();
+                o.expectGap = 0;
+            } else if (mode == 7) {
+                const std::int64_t T = want - 437;
+                pump.requestSeekTo((offset_t)T, 1);
+                phase = 1;
+                // The pump's wake between two callbacks arms the seek run and
+                // pre-renders it; the old queue still holds what it covered.
+                wake();
+                std::int64_t end = 0, ahead = 0;
+                oldQueue(end, ahead);
+                o.expectUnplayed = ahead;
+                phase = 2;
+                jump(T, 1);
+                for (int i = 0; i < 16; ++i) step();
+                o.expectGap = 0;
+            }
+            o.seekRuns  = pump.seekRuns() - sr0;
+            o.adopted   = pump.seekRunsAdopted() - ad0;
+            o.late      = pump.seekRunsLate() - la0;
+            o.abandoned = pump.seekRunsAbandoned() - ab0;
+            o.unplayed  = pump.seekRunUnplayed() - un0;
+            o.replays   = pump.restartReplays() - rp1;
+            o.restartUnplayed = pump.restartUnplayedFrames() - ru1;
+            o.rewinds   = input->rewinds.load() - rw1;
+            (void)rp0; (void)ru0;
+            o.ran = true;
+        });
+        th.join();
+        return o;
+    };
+    auto show = [](const char *name, const Out &o) {
+        printf("  %s: ran=%d seekRuns=%llu adopted=%llu late=%llu abandoned=%llu unplayed=%llu "
+               "(expect %lld) replays=%llu restartUnplayed=%llu rewinds=%d wrong=%lld silent "
+               "before=%lld window=%lld (expect %lld) after=%lld heldPulls=%lld (after %lld) "
+               "starved=%lld seekMaterial=%lld wallMs=%lld\n",
+               name, (int)o.ran, (unsigned long long)o.seekRuns, (unsigned long long)o.adopted,
+               (unsigned long long)o.late, (unsigned long long)o.abandoned,
+               (unsigned long long)o.unplayed, (long long)o.expectUnplayed,
+               (unsigned long long)o.replays, (unsigned long long)o.restartUnplayed, o.rewinds,
+               (long long)o.wrong, (long long)o.silentBefore, (long long)o.silentWindow,
+               (long long)o.expectGap, (long long)o.silentAfter, (long long)o.heldPulls,
+               (long long)o.heldPullsAfter, (long long)o.starvedDelta, (long long)o.seekMaterial,
+               o.wallMs);
+    };
+
+    {
+        const Out o = run(3);
+        show("(3) the old queue runs dry before the jump", o);
+        CHECK(o.ran && o.silentBefore == 0 && o.wrong == 0,
+              "QBX-544 (3): the case ran, gapless before the seek, no foreign frame");
+        CHECK(o.wallMs < LiveGraphPump::kSeekAdoptMaxMs,
+              "QBX-544 (3): the hold lasted less than kSeekAdoptMaxMs (else it is case 4)");
+        CHECK(o.seekRuns == 1 && o.adopted == 1 && o.late == 0 && o.abandoned == 0,
+              "QBX-544 (3): one seek run, armed and adopted (not late, not abandoned)");
+        CHECK(o.heldPulls > 0 && o.heldPullsAfter == 0,
+              "QBX-544 (3): the RT HELD the armed seek run's entries, and only before the jump");
+        CHECK(o.expectGap > 0 && o.silentWindow == o.expectGap && o.starvedDelta == o.expectGap,
+              "QBX-544 (3): the gap is exactly the frames past the old queue's end, counted starved");
+        CHECK(o.silentAfter == 0 && o.unplayed == 0,
+              "QBX-544 (3): from the jump the seek run plays gapless from its target (its entries "
+              "were kept), and no old-run frame went unplayed");
+    }
+    {
+        const Out o = run(4);
+        show("(4) the RT never adopts the seek", o);
+        CHECK(o.ran && o.silentBefore == 0,
+              "QBX-544 (4): the case ran, gapless before the seek");
+        CHECK(o.wallMs < LiveGraphPump::kSeekAdoptMaxMs && o.abandonedBeforeWait == 0,
+              "QBX-544 (4): no wake before kSeekAdoptMaxMs gave the seek run up");
+        CHECK(o.seekRuns == 1 && o.adopted == 0 && o.late == 0 && o.abandoned == 1,
+              "QBX-544 (4): the seek run was abandoned once, never adopted");
+        CHECK(o.expectGap > 0 && o.silentWindow == o.expectGap,
+              "QBX-544 (4): the RT was silent (held) exactly from the old queue's end until the "
+              "abandoning wake");
+        CHECK(o.silentAfter == 0 && o.heldPullsAfter == 0 && o.wrong == 0 && o.seekMaterial == 0,
+              "QBX-544 (4): from the wake that gave up, the old timeline plays gapless at the real "
+              "clock, and the seek run's material never plays");
+    }
+    {
+        const Out o = run(5);
+        show("(5) a second seek first (the first ticket adopted on the way)", o);
+        CHECK(o.ran && o.silentBefore == 0 && o.wrong == 0,
+              "QBX-544 (5): the case ran, gapless before the seeks, no foreign frame");
+        CHECK(o.seekRuns == 2 && o.adopted == 1 && o.late == 0 && o.abandoned == 0,
+              "QBX-544 (5): a seek run per ticket, the second adopted, none late or abandoned");
+        CHECK(o.nothingSwitched,
+              "QBX-544 (5): adopting the first ticket switched nothing (the old run current, the "
+              "second seek run still armed)");
+        CHECK(o.silentAfter == 0 && o.heldPullsAfter == 0,
+              "QBX-544 (5): from the second jump, gapless from the second target");
+    }
+    {
+        const Out o = run(6);
+        show("(5b) a second seek first (only the second adopted)", o);
+        CHECK(o.ran && o.silentBefore == 0 && o.wrong == 0 && o.silentAfter == 0 &&
+                  o.seekRuns == 2 && o.adopted == 1 && o.late == 0 && o.abandoned == 0,
+              "QBX-544 (5b): two seek runs, the second adopted, gapless from its target");
+    }
+    {
+        const Out o = run(7);
+        show("(R) QBX-530 across a seek run", o);
+        CHECK(o.ran && o.silentBefore == 0 && o.wrong == 0 && o.silentAfter == 0 &&
+                  o.seekRuns == 1 && o.adopted == 1,
+              "QBX-544 (R): the case ran, the seek run adopted, gapless from the jump");
+        CHECK(o.expectUnplayed > 0 && (std::int64_t)o.unplayed == o.expectUnplayed,
+              "QBX-544 (R): the old run's unplayed frames at the adoption are counted, exactly");
+        CHECK(o.replays == 0 && o.restartUnplayed == 0 && o.rewinds == 0,
+              "QBX-544 (R): ...and not served again (no restart replay, the input never rewound)");
+    }
+}
+
 int main(int argc, char **argv)
 {
     // `playback_test --sweep <context>.<event>` runs one pair of the sweep
@@ -2392,6 +2713,12 @@ int main(int argc, char **argv)
     if (argc > 1 && std::string(argv[1]) == "--qbx501") {
         if (getenv("Q501LOG")) { ::tw::TwLog::instance().setMinLevel(::tw::LogLevel::Debug); ::tw::TwLog::instance().setConsole(true); }
         runQbx501(env);
+        printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    // `playback_test --qbx544` runs only QBX-544's cases (the seek run).
+    if (argc > 1 && std::string(argv[1]) == "--qbx544") {
+        runQbx544(env);
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -13790,6 +14117,9 @@ int main(int argc, char **argv)
 
     // QBX-505 (plan 61 M6): the rendered-ahead buffers are records.
     runQbx505(env);
+
+    // QBX-544 (plan 61 §3.7): the seek run's not-ready cases, forced.
+    runQbx544(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and
