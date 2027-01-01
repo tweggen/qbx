@@ -8,6 +8,28 @@ stop_spinners() { [ ${#SPIN[@]} -gt 0 ] && kill "${SPIN[@]}" 2>/dev/null; wait "
 
 type rt_step >/dev/null 2>&1 || rt_step() { :; }
 
+# start_spinners -- LOAD duty-cycled CPU spinners (setsid, fd 9 closed). Each
+# spins for DUTY percent of every 100 ms period and sleeps for the rest, by
+# wall clock, so it never takes more than DUTY% of a core whatever else runs:
+# the load is a stated LOAD x DUTY% (default 4 x 50% = 2 cores), not "whatever
+# the scheduler gives an unthrottled loop". A spinner may get less when the
+# machine is busier; it never gets more.
+DUTY="${RT_DUTY:-50}"
+start_spinners() {
+    local i
+    for i in $(seq 1 "$LOAD"); do
+        setsid bash -c '
+            busy=$(( $1 * 1000 )); idle=$(( 100 - $1 ))
+            idle=$(printf "0.%03d" "$idle")
+            while :; do
+                t0=${EPOCHREALTIME/./}
+                while (( ${EPOCHREALTIME/./} - t0 < busy )); do :; done
+                sleep "$idle"
+            done' rt-spin "$DUTY" >/dev/null 2>&1 9>&- &
+        SPIN+=($!)
+    done
+}
+
 pr_of() {   # the PR a first-parent main commit merged, or its subject
     local s; s="$(git -C "$MAIN_REPO" log -1 --format=%s "$1" 2>/dev/null)"
     if [[ "$s" =~ ^Merge\ pull\ request\ \#([0-9]+) ]]; then echo "#${BASH_REMATCH[1]}"; else echo "${s:0:60}" | tr '\t' ' '; fi
@@ -34,10 +56,7 @@ checkout_and_build() {
 run_passes() {
     local wt="$1" rdir="$2" n="$3"; shift 3
     local i
-    for i in $(seq 1 "$LOAD"); do
-        setsid bash -c 'while :; do :; done' >/dev/null 2>&1 9>&- &
-        SPIN+=($!)
-    done
+    start_spinners
     for i in $(seq 1 "$n"); do
         rt_step "pass $i/$n"
         XDG_CONFIG_HOME="$RT_XDG" SMARAGD_LOG_CONSOLE=1 \
