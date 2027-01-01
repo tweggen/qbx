@@ -3267,6 +3267,13 @@ std::uint64_t SLiveMonitor::inputDiscardedFrames() const
     return bridge_ ? bridge_->stats().liveDiscarded : 0;
 }
 
+bool SLiveMonitor::deferPumpSeekForTest( int ms )
+{
+    if( !pump_ ) return false;
+    pump_->deferNextSeekForTest( ms );
+    return true;
+}
+
 bool SLiveMonitor::forcePumpLateForTest( qint64 frames )
 {
     if( !pump_ ) return false;
@@ -3827,6 +3834,23 @@ QString SLiveMonitor::describe() const
     s += QStringLiteral( " jobCapacityMisses=%1 jobResourceMisses=%2" )
              .arg( (qulonglong)( pump_ ? pump_->jobCapacityMissFrames() : 0 ) )
              .arg( (qulonglong)( pump_ ? pump_->jobResourceMissFrames() : 0 ) );
+    // APPENDED (QBX-545, plan 61 §3.7): the seek runs' account - armed,
+    // adopted, late (the RT jumped first: a reposition at the clock),
+    // abandoned, the frames a seek dropped unplayed (counted, never served
+    // again), the seeks the test seam deferred (inject-seek-late), and
+    // QBX-530's restart account since the newest seek (restarts that counted
+    // frames for a replay, and those frames: 0 across a seek).
+    s += QStringLiteral( " seekRuns=%1 seekAdopted=%2 seekLate=%3 seekAbandoned=%4"
+                         " seekUnplayed=%5 seekDeferred=%6 sinceSeekReplays=%7"
+                         " sinceSeekRestartUnplayed=%8" )
+             .arg( (qulonglong)( pump_ ? pump_->seekRuns() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->seekRunsAdopted() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->seekRunsLate() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->seekRunsAbandoned() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->seekRunUnplayed() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->seeksDeferredForTest() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->restartReplaysSinceSeek() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->restartUnplayedSinceSeek() : 0 ) );
     return s;
 }
 

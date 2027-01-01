@@ -78,6 +78,8 @@ void LiveGraphPump::resetStats()
     restartUnplayedFrames_.store( 0, std::memory_order_relaxed );
     restartReplayedFrames_.store( 0, std::memory_order_relaxed );
     restartStarvedFrames_.store( 0, std::memory_order_relaxed );
+    restartUnplayedAtSeek_.store( 0, std::memory_order_relaxed );   // QBX-545
+    restartReplaysAtSeek_.store( 0, std::memory_order_relaxed );
     forcedLateCatchUpFrames_.store( 0, std::memory_order_relaxed );
     tornReads_.store( 0, std::memory_order_relaxed );
     loopPasses_.store( 0, std::memory_order_relaxed );
@@ -270,8 +272,10 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // - and goes on from the end of it (`want` == nextPos_). A new run here
     // made the consumer drop them all, and the RT had nothing until this
     // plan's first block came back from its chase and pre-roll.
-    if( keepRun ) keptRepositions_.fetch_add( 1, std::memory_order_relaxed );
-    else {
+    if( keepRun ) {
+        keptRepositions_.fetch_add( 1, std::memory_order_relaxed );
+        seekRepositionNow_ = false;
+    } else {
         // QBX-530: A RESTART GIVES THE INPUT BACK. The run the RT is
         // dropping carried monitored input the stream sources delivered and
         // nobody will hear; they serve it again at the next block (below,
@@ -287,8 +291,20 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
             seekRuns_.fetch_add( 1, std::memory_order_relaxed );
         }
         seekRunFresh_ = false;
+        // QBX-545 (plan 61 §3.7, the author's decision): A SEEK GIVES NOTHING
+        // BACK. A seek's reposition at the real clock - the seek run given up
+        // after kSeekAdoptMaxMs, or the RT jumped before the seek run was
+        // armed - drops input that was pulled for the position being left
+        // (the seek run's own entries at its target, or the old timeline's);
+        // like a seek run's adoption it is counted (seekRunUnplayed), never
+        // served again, and a replay still owed from an earlier restart is
+        // dropped with it. Only a restart that is not a seek replays.
+        const bool seekNow = seekRepositionNow_;
+        if( seekNow ) replayOwed_ = false;
         const std::uint64_t unplayed = seekPending_ ? 0 : ring_.setRunCounting( ++runId_, first );
-        if( unplayed > 0 ) {
+        if( unplayed > 0 && seekNow ) {
+            seekRunUnplayed_.fetch_add( unplayed, std::memory_order_relaxed );
+        } else if( unplayed > 0 ) {
             if( !replayOwed_ ) {
                 replayFromTag_    = first + 1;   // tags are write index + 1
                 replayStarveBase_ = ring_.starvedFrames();
@@ -296,6 +312,7 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
             replayOwed_ = true;
             restartUnplayedFrames_.fetch_add( unplayed, std::memory_order_relaxed );
         }
+        seekRepositionNow_ = false;
     }
     // QBX-449 (kept-live-run-is-not-re-chased; playback inv. 17 as amended):
     // ON A KEPT RUN, A PROCESSOR WHOSE MAPPING DID NOT CHANGE KEEPS ITS OWN
@@ -931,14 +948,33 @@ bool LiveGraphPump::renderOneBlock_()
         }
         const std::int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch() ).count();
+        // TEST SEAM (QBX-545, deferNextSeekForTest()): descheduled from the
+        // first wake that sees a new ticket - nothing decided, nothing
+        // rendered, the request flags only read - until the time is up.
+        if( playing && tk != 0 && tk != seekSeenTicket_ ) {
+            const int deferMs = seekDeferReqMs_.load( std::memory_order_acquire );
+            if( deferMs > 0 ) {
+                if( seekDeferSinceNs_ == 0 ) seekDeferSinceNs_ = nowNs;
+                if( nowNs - seekDeferSinceNs_ < (std::int64_t)deferMs * 1000000 ) return false;
+                seekDeferReqMs_.store( 0, std::memory_order_release );
+                seekDeferSinceNs_ = 0;
+                seeksDeferred_.fetch_add( 1, std::memory_order_relaxed );
+            }
+        }
         if( !playing ) {
             seekSeenTicket_      = tk;
             seekPending_         = false;
             seekAdoptSeq_        = 0;
             seekRepositionOwed_  = false;
+            seekRepositionNow_   = false;
             seekRunFresh_        = false;
         } else if( tk != 0 && tk != seekSeenTicket_ ) {
             seekSeenTicket_ = tk;
+            // QBX-545: the window restart*SinceSeek() count over opens here.
+            restartUnplayedAtSeek_.store( restartUnplayedFrames_.load( std::memory_order_relaxed ),
+                                          std::memory_order_relaxed );
+            restartReplaysAtSeek_.store( restartReplays_.load( std::memory_order_relaxed ),
+                                         std::memory_order_relaxed );
             seekAt          = true;
             seekAdoptSeq_   = 0;
             if( ring_.lastAdoptedTicket() >= tk ) {
@@ -1051,6 +1087,7 @@ bool LiveGraphPump::renderOneBlock_()
                 }
             }
 
+            seekRepositionNow_ = false;   // QBX-545: set only by this wake's seek
             if( !havePos_ ) {
                 want = nf;
             } else if( seekRepositionOwed_ ) {
@@ -1060,6 +1097,7 @@ bool LiveGraphPump::renderOneBlock_()
                 // little. Neither keeps the queue nor the timeline.
                 tailSeekExpected_   = false;
                 seekRepositionOwed_ = false;
+                seekRepositionNow_  = true;   // QBX-545: applyReposition() replays nothing
                 reposition = true;
                 want       = nf;
             } else if( nextPos_ < nf ) {

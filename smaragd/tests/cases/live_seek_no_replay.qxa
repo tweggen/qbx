@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-545 (plan 61 section 3.7, playback inv. 34 (e)): A SEEK GIVES NO
+  INPUT BACK. An armed audio-input track (the file input's autosaw),
+  monitored On, the transport playing.
+    (L) a seek the RT makes FIRST: inject-seek-late deschedules the pump for
+        30 ms from the first wake that sees the seek's ticket, so the RT
+        jumps before any seek run is armed (section 3.7, not ready in time,
+        case 1). The pump repositions at the real clock and drops what the
+        old run still held.
+    (A) a plain seek afterwards, adopted as a seek run (the usual path).
+  Each is checked right after it through SLiveMonitor::describe(): the
+  frames a seek dropped are counted with the seek (seekUnplayed), and
+  QBX-530's restart account SINCE THE NEWEST SEEK stays 0 (no restart replay
+  asked, no frame counted for one): the input is never served again. The
+  input's pulls never came back short (inShort=0) and it keeps its
+  standing margin (inMargin=1).
+  MEASURED ON MAIN 9254fa46 (the fix disabled, the seam and counters in):
+  (L) seekLate=1 with sinceSeekReplays=1 sinceSeekRestartUnplayed=1024 and
+  the bridge rewound once (inRewinds +1, 1024 frames served again).
+  Fixed: seekLate=1 seekUnplayed=1024, sinceSeekReplays=0
+  sinceSeekRestartUnplayed=0, the input never rewound, inShort=0.
+  A SEEK WHILE STOPPED is not covered: it is a plain requestReposition(),
+  QBX-530's restart, and still replays (see plan 61 section 3.7).
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, the autosaw, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_seek_no_replay">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="800"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains=" seekRuns=0 seekAdopted=0 seekLate=0 "/>
+    <!-- (L) the RT jumps first. -->
+    <inject-seek-late ms="30"/>
+    <set-locator back="1536"/>
+    <wait-ms ms="600"/>
+    <assert-input-meter trackPath="0" contains=" seekLate=1 "/>
+    <assert-input-meter trackPath="0" contains=" seekDeferred=1 "/>
+    <assert-input-meter trackPath="0" contains=" seekUnplayed=0 " expectReject="true"/>
+    <assert-input-meter trackPath="0" contains=" sinceSeekReplays=0 sinceSeekRestartUnplayed=0"/>
+    <assert-input-meter trackPath="0" contains=" inShort=0 "/>
+    <assert-input-meter trackPath="0" contains=" inMargin=1 "/>
+    <!-- (A) an ordinary seek, adopted as a seek run. -->
+    <set-locator position="48000"/>
+    <wait-ms ms="600"/>
+    <assert-input-meter trackPath="0" contains=" sinceSeekReplays=0 sinceSeekRestartUnplayed=0"/>
+    <assert-input-meter trackPath="0" contains=" inShort=0 "/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0" armed="0"/>
+  </actions>
+</SActionScript>

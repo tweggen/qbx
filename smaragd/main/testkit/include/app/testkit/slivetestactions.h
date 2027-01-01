@@ -256,6 +256,27 @@ private:
 };
 
 /**
+ * `inject-seek-late` - TEST SEAM (QBX-545): the live pump is descheduled for
+ * `ms` from the first wake that sees the next seek's ticket, so the RT makes
+ * the jump first and the seek is plan 61 §3.7's case 1 (late, no seek run;
+ * LiveGraphPump::deferNextSeekForTest).
+ */
+class SInjectSeekLateAction : public SAction
+{
+public:
+    SInjectSeekLateAction() = default;
+    QString name() const override
+    { return QStringLiteral( "inject-seek-late" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int ms_ = 60;
+};
+
+/**
  * `inject-frozen-miss` - TEST SEAM (QBX-320): the next `blocks` callbacks in
  * which the frozen lane plays skip the pull, as a real miss leaves it. A stall
  * forced by something that is not a re-root.

@@ -370,6 +370,9 @@ public:
     /// TEST SEAM (QBX-323): LiveGraphPump::forceLateForTest(). False without
     /// a pump.
     bool forcePumpLateForTest( qint64 frames );
+    /// TEST SEAM (QBX-545): LiveGraphPump::deferNextSeekForTest(). False
+    /// without a pump.
+    bool deferPumpSeekForTest( int ms );
     /// QBX-443 (shell inv. 102): the pump's early chases and what is left of
     /// the problem they address - kept reposition chases whose first block
     /// still reached the ring after the RT had played past it, and the frames

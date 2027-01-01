@@ -140,14 +140,27 @@ public:
     void requestSeekTo( offset_t at, std::uint64_t ticket );
     // THE SEEK RUN'S ACCOUNT: armed, adopted by the RT, too late (the RT had
     // jumped before the pump saw the request: repositioned at the clock),
-    // abandoned (not adopted within kSeekAdoptMaxMs), and the old run's
-    // frames the adoption abandoned unplayed.
+    // abandoned (not adopted within kSeekAdoptMaxMs), and the frames a seek
+    // dropped unplayed: the old run's at an adoption, and (QBX-545) what a
+    // seek's reposition at the real clock dropped (late or abandoned) -
+    // counted, never served again.
     std::uint64_t seekRuns()          const { return seekRuns_.load( std::memory_order_relaxed ); }
     std::uint64_t seekRunsAdopted()   const { return seekRunsAdopted_.load( std::memory_order_relaxed ); }
     std::uint64_t seekRunsLate()      const { return seekRunsLate_.load( std::memory_order_relaxed ); }
     std::uint64_t seekRunsAbandoned() const { return seekRunsAbandoned_.load( std::memory_order_relaxed ); }
     std::uint64_t seekRunUnplayed()   const { return seekRunUnplayed_.load( std::memory_order_relaxed ); }
     static constexpr int kSeekAdoptMaxMs = 200;
+    // QBX-545: QBX-530's restart account SINCE THE NEWEST SEEK (the wake that
+    // read its ticket, while playing): the frames restarts counted for a
+    // replay and the replays asked. A seek gives nothing back, so both stay
+    // 0 across one until a restart that is not a seek (an arm, a transport
+    // edge) follows it.
+    std::uint64_t restartUnplayedSinceSeek() const
+    { return restartUnplayedFrames_.load( std::memory_order_relaxed ) -
+             restartUnplayedAtSeek_.load( std::memory_order_relaxed ); }
+    std::uint64_t restartReplaysSinceSeek() const
+    { return restartReplays_.load( std::memory_order_relaxed ) -
+             restartReplaysAtSeek_.load( std::memory_order_relaxed ); }
     bool running() const { return running_.load( std::memory_order_acquire ); }
 
     // ONE block, on the CALLING thread. Marks the caller as a live thread (so
@@ -238,6 +251,16 @@ public:
     // which is a catch-up (or, beyond twPluginSlotProcessor::
     // kLiveCatchUpMaxFrames, a reposition) exactly as a descheduled pump
     // meets it. Safe from any thread; one atomic on the pump path.
+    // TEST SEAM (QBX-545): THE PUMP DESCHEDULED AT THE NEXT SEEK. The wakes
+    // that see a new seek ticket render nothing and decide nothing for `ms`
+    // from the first of them, as a pump the OS did not run would; the RT
+    // meanwhile makes the jump, so the seek is plan 61 §3.7's case 1 (late,
+    // no seek run). Once: the request is cleared when it has been served
+    // (seeksDeferredForTest() counts it).
+    void deferNextSeekForTest( int ms )
+    { seekDeferReqMs_.store( ms, std::memory_order_release ); }
+    std::uint64_t seeksDeferredForTest() const
+    { return seeksDeferred_.load( std::memory_order_relaxed ); }
     void forceLateForTest( std::int64_t frames )
     { lateReqForTest_.store( frames, std::memory_order_release ); }
     // The frames skipped by catch-ups that ENDED a forced lateness - the
@@ -876,6 +899,11 @@ private:
     // none of its own for it.
     bool          seekRepositionOwed_ = false;
     bool          seekRunFresh_       = false;
+    // QBX-545: the reposition being decided is that seek's (owed above and
+    // taken by this wake): applyReposition() counts what it drops in
+    // seekRunUnplayed_ and gives no input back (no QBX-530 replay).
+    bool          seekRepositionNow_  = false;
+    std::atomic<std::uint64_t> restartUnplayedAtSeek_{ 0 }, restartReplaysAtSeek_{ 0 };
     std::atomic<std::uint64_t> seekRuns_{ 0 }, seekRunsAdopted_{ 0 }, seekRunsLate_{ 0 },
                                seekRunsAbandoned_{ 0 }, seekRunUnplayed_{ 0 };
     // The clock as the pump reads it: the engine's, or while a seek run is
@@ -914,6 +942,11 @@ private:
     // forceLateForTest(): the request, and the clock frame the pump idles
     // until once it has been taken up (< 0 == not holding). Pump thread only.
     std::atomic<std::int64_t> lateReqForTest_{ 0 };
+    // deferNextSeekForTest() (QBX-545): the request, the first wake that saw
+    // the deferred ticket (0 = none yet), and the seeks so deferred.
+    std::atomic<int>           seekDeferReqMs_{ 0 };
+    std::int64_t               seekDeferSinceNs_ = 0;
+    std::atomic<std::uint64_t> seeksDeferred_{ 0 };
     // forceTornReadsForTest(): torn readings still owed (QBX-446).
     std::atomic<std::int64_t> tornReqForTest_{ 0 };
     // forceLateCommitForTest(): the hook, armed once (QBX-447).

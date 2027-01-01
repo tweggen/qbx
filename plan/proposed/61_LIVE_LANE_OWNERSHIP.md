@@ -1184,7 +1184,11 @@ and never a second renderer:
 
 **Limits.** QBX-530's input replay is a restart's: at a seek run the old
 run's unplayed frames are counted, not served again (the live input continues
-from where the pump's pre-render took it). Unannounced jumps (a loop wrap,
+from where the pump's pre-render took it). *(QBX-545.)* The same holds for
+every ticketed seek's reposition at the REAL clock - case 1 (the RT jumped
+first) and case 4 (the seek run given up): what it drops is counted in
+`seekRunUnplayed` and never served again, and a replay still owed from an
+earlier restart is dropped with it. Unannounced jumps (a loop wrap,
 a re-root's seek with no ticket) keep the clock rules as before (a wrap
 seen coming is inv. 34 (d)).
 
@@ -1239,8 +1243,39 @@ adopting any ticket fails (5); the count dropped at the settle fails (R)'s
 count; a replay at the adoption fails (R)'s "not served again". Measured,
 not stated above and so not gated: at case 4's give-up the reposition is a
 plain restart, so QBX-530 serves the dropped seek run's input again
-(2048 frames, one rewind); and in case 5 the first seek run's dropped
-entries are counted in `seekRunUnplayed` at the second's adoption (2048).
+(2048 frames, one rewind) - a defect, fixed by QBX-545 below; and in case
+5 the first seek run's dropped entries are counted in `seekRunUnplayed` at
+the second's adoption (2048).
+
+*(QBX-545, 2027-01-01; the author's decision: a replay across a seek is a
+defect.)* **A seek gives no input back.** The reposition a ticketed seek
+makes at the real clock - case 1, the RT jumped before the pump's wake saw
+the request, and case 4, the seek run given up after `kSeekAdoptMaxMs` - was
+a plain restart (`setRunCounting()`), so QBX-530 served the input of the
+entries it dropped again: the old queue's at case 1, the abandoned seek
+run's own (pulled for the target) at case 4. It now takes the seek's
+rule, as the adoption does: the wake that makes the seek's reposition
+(`seekRepositionOwed_`) marks it a seek, and `applyReposition()` counts
+what the run change drops in `seekRunUnplayed` and owes no replay; a
+replay still owed from an earlier restart is dropped too. Only a restart
+that is not a seek (an arm's or a re-derive's plan, a transport edge, a
+fall-behind, the clock moving back - a wrap, an unticketed seek) keeps
+QBX-530's replay. Gates: `playback_test --qbx544` (4) now also checks
+`restartUnplayedFrames` unchanged, no restart replay and no rewind, and the
+seek run's 2048 frames counted in `seekRunUnplayed` exactly; (L), new, the
+RT jumps before the pump's wake (no seek run): `seekRunsLate` 1, no replay,
+no rewind, the old queue's 1024 counted exactly; `live_seek_no_replay` at
+product level (the `inject-seek-late` seam deschedules the pump for 30 ms at
+the seek's ticket: `seekLate=1`, `seekUnplayed` > 0, `sinceSeekReplays=0
+sinceSeekRestartUnplayed=0`, `inShort=0`, `inMargin=1`; then an adopted
+seek, the same). Measured with the fix disabled: (4) 2048 and a rewind,
+(L) 1024 and a rewind, the qxa `sinceSeekRestartUnplayed=1024` and the
+bridge rewound once; each fails on its own. **Not covered: a seek while
+STOPPED.** `SLiveMonitor::seeked()` asks a plain `requestReposition()`
+then, QBX-530's stopped restart, and the input is served again (measured:
+4096, then 3072 frames, at two stopped seeks). Marking it a seek (tried)
+brings QBX-530's defect back - `inShort` 3 then 7 (empty input pulls, a
+silent monitored block) and `inMargin=0` - so it is left to the author.
 
 ---
 
