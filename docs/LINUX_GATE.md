@@ -40,7 +40,7 @@ asserts; the borderline calls are listed in the QBX-510 PR.
 | the rest | 683 | ~430 s | `ci/gates.sh --fast` |
 
 Wall clock on the 12-core shared Linux box at `-j4`: full `ctest` 1562 s (26 min; the realtime cases are mostly `RUN_SERIAL`, so they set it),
-`--fast` 163 s. One `ctest -L realtime` pass under the runner's 4 spinners: ~1460-1500 s.
+`--fast` 163 s. One `ctest -L realtime` pass under the runner's former 4 unthrottled spinners: ~1460-1500 s.
 
 **Before a PR:** `ci/gates.sh --fast --also '<regex>'` runs everything outside
 the tier plus the realtime cases the regex names (a regex naming none is an
@@ -55,7 +55,13 @@ at that commit is improbable under its baseline rate (an exact one-sided
 binomial test, `tools/rt_stats.py`, alpha 0.01). The shared build lock is held
 for the build only, never during the passes, so the runner measures a machine
 other agents are also using; the baseline is measured the same way, and the
-bisect re-measures every step. `tools/rt_bisect.sh <case> <good> <bad> [N]`
+bisect re-measures every step. The extra load is stated, not open-ended:
+`RT_LOAD` spinners (default 4), each busy for `RT_DUTY` percent (default 50) of
+every 100 ms by wall clock, so about 2 of the 12 cores; a spinner gets less on
+a busier machine, never more. Until 2026-12-31 the spinners were unthrottled
+loops (4 full cores, whatever the scheduler gave them), so history rows before
+that were measured under heavier and more variable load; the test is
+one-sided, so the lighter load cannot raise a false flag. `tools/rt_bisect.sh <case> <good> <bad> [N]`
 then names the PR that introduced the drop.
 
 **What this leaves ungated before merge:** a PR that breaks a realtime case it

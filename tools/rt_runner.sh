@@ -17,6 +17,7 @@
 #   --runs N      ctest -L realtime passes per round          RT_RUNS  (3)
 #   --jobs J      ctest -j inside each pass                   RT_JOBS  (4)
 #   --load S      CPU spinner processes during the passes     RT_LOAD  (4)
+#   --duty P      percent of each 100 ms a spinner is busy    RT_DUTY  (50)
 #   --poll SEC    wait between fetches when main has not moved RT_POLL (300)
 #   --resample    test the same tip again when main has not moved (more runs
 #                 per commit, sharper baselines) instead of waiting
@@ -78,6 +79,7 @@ while [ $# -gt 0 ]; do
         --runs) RUNS="$2"; shift ;;
         --jobs) JOBS="$2"; shift ;;
         --load) LOAD="$2"; shift ;;
+        --duty) export RT_DUTY="$2"; shift ;;
         --poll) POLL="$2"; shift ;;
         --regex) REGEX="$2"; shift ;;
         --ref) REF="$2"; shift ;;
