@@ -914,7 +914,7 @@ the three.
 ## Running the comparison yourself
 
 ```bash
-./ci/gates.sh                  # build + the four checkers + ctest, excluding nothing
+./ci/gates.sh                  # build + the twelve checkers + ctest, excluding nothing
 CTEST_EXCLUDE='^(qxa\.asset_clip_preview|secret_store_test)$' ./ci/gates.sh   # what CI runs
 ```
 

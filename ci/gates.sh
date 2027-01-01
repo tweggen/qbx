@@ -102,12 +102,17 @@ run_static() {
     for t in check_layering check_logging check_includes check_tempo_authority \
              check_product_name check_pathroot check_root_resolution \
              check_pref_groups check_realtime_labels check_live_ownership \
-             check_build_generator; do
+             check_not_covered check_build_generator; do
         printf '  %-24s' "$t"
         rc=0
         python3 "tools/$t.py" >"$LOG_DIR/$t.log" 2>&1 || rc=$?
         if [ "$rc" -eq 0 ]; then
             echo "PASS"
+            # QBX-507: the register's counts per label, so a growing plan 61
+            # §7 shows in every gate run, not only when the checker fails.
+            if [ "$t" = check_not_covered ]; then
+                sed 's/^check_not_covered: PASS - /      /' "$LOG_DIR/$t.log"
+            fi
         else
             echo "FAIL (exit $rc)"
             if [ -s "$LOG_DIR/$t.log" ]; then

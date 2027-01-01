@@ -1224,46 +1224,108 @@ named, under the number the parent session assigns then.
 
 ## 7. What this plan will NOT fix
 
-- **Instance sharing with the freeze path.** A plugin instance cannot be
+- **Instance sharing with the freeze path.** (`s7:instance-sharing`) A plugin instance cannot be
   cloned, so the tail (a departing track rendered ahead, then claimed) stays.
   So does the ring/root epoch protocol of shell inv. 97 item 3. The plan only
   makes the Freeze edges named transfers, mirrored by the pump.
-- **The cost of an arrival.** An arriving track has no history: it is chased
+- **The cost of an arrival.** (`s7:arrival-cost`) An arriving track has no history: it is chased
   and pre-rolled up to 4 s as today, on the join worker where it runs today.
   A record cannot hold material that was never rendered.
-- **Seeks, wraps and transport edges.** Every track still starts over and is
+- **Seeks, wraps and transport edges.** (`s7:seeks-wraps`) Every track still starts over and is
   pre-rolled (inv. 24) on the pump; a first arm on a fresh pump still chases
   in its block (QBX-453 (2)).
-- **Live-input chains.** A device stream cannot be rendered ahead. Its record
+- **Live-input chains.** (`s7:live-input`) A device stream cannot be rendered ahead. Its record
   is history only, and a departing monitored input still ends at the hand-off
   (inv. 22 NOT COVERED). An arrival with a device input stays on the pump.
-- **A join cancelled by an adoption that brings no new arrival.** Its
+- **A join cancelled by an adoption that brings no new arrival.** (`s7:join-cancelled`) Its
   tracks still start over on the pump with a synchronous chase. M3's
   take-over applies only when a new arrival lands in that window (§3.5).
-- **A new child under an arriving folder** stays the pump's (QBX-492's rule).
+- **A new child under an arriving folder** (`s7:new-child`) stays the pump's (QBX-492's rule).
   M3 does not fold it into the job.
-- **The caps and the accepted exceptions**: the 4 s pre-roll and tail caps,
+- **The caps and the accepted exceptions** (`s7:caps`): the 4 s pre-roll and tail caps,
   the 8 s bounded replay for held notes (`669cb8ab`), the D12 repeat, A4, a
   block missed under overload (`0cbaae74`).
-- **The resampling pull path** (inv. 32 NOT COVERED), Windows/macOS-only
+- **The resampling pull path** (`s7:resampling-platforms`) (inv. 32 NOT COVERED), Windows/macOS-only
   timing, and `docs/MACOS_GATE.md`'s standing failures.
-- **A gate for "no allocation on the RT path"** (the first draft's P5, whose
+- **A gate for "no allocation on the RT path"** (`s7:no-alloc-gate`) (the first draft's P5, whose
   number now names pump blocking). It stays a code rule (inv. 15).
-- **Main-thread holders of a pump-owned slot's mutex.** `setKeyChannels`
+- **Main-thread holders of a pump-owned slot's mutex.** (`s7:main-thread-holders`) `setKeyChannels`
   (`twpluginslotproc.cc:262`), `setParamCurves` (`:430`), `rereadLatency`
   (`:1060`) and `resetInstances` (`:1096`) take the slot mutex with a plain
   lock on the main thread. A pump render of that slot can wait on them. That
   is a known blocking term, not gated here; ticket QBX-496.
-- **A schedulability guarantee.** No EDF optimality or admission test
+- **A schedulability guarantee.** (`s7:schedulability`) No EDF optimality or admission test
   applies: the jobs are non-preemptive, ordered by precedence, hold exclusive
   resources, and run third-party code for unbounded times. Budgets are
   measured, and overload follows O10 (§3.6).
-- **Capacity as a fix.** More threads would not have fixed most of the 27
+- **Capacity as a fix.** (`s7:capacity-fix`) More threads would not have fixed most of the 27
   tickets. A pool (M9) comes only if a measurement shows a capacity miss.
-- **Cells the sweep finds failing on main.** M0 measures and lists them. Each
+- **Cells the sweep finds failing on main.** (`s7:failing-cells`) M0 measures and lists them. Each
   is fixed by its own ticket, placed against a milestone (O7), not inside a
   representation milestone. P1 failures (races) are fixed or excluded before
   M2 (§3.4).
+
+**Added by M8 (QBX-507, 2027-01-01), to be signed by the author.** Each entry
+below is named by a NOT COVERED item in `playback/CONTRACT.md`'s register
+(invs. 22-46), which `tools/check_not_covered.py` resolves by its anchor. An
+entry whose anchor starts `gate-owed-` is a gap owed a gate and names its
+ticket.
+
+- **Frozen-page misses.** (`s7:frozen-page-misses`) A frozen-page lookup is
+  the RT's and the engine's, outside the live lane's owners: a crossing over
+  a stale held page, a cache lock held through a page's whole last quarter,
+  a lookup after the held page was dropped (playback inv. 23), a D-only flip
+  with no old page in hand or in the cache (inv. 28), a jump onto a
+  position with no page and a busy lookup at a seek (inv. 30) still miss as
+  before. This plan neither fixes nor gates them.
+- **Triples of events.** (`s7:triples`) The sweep generates pairs only;
+  chosen triples and their continuous threaded run under load are QBX-536.
+- **The job's capacity and combine limits.** (`s7:capacity-and-combine`) An
+  arrival when the join worker's job holds 16 members stays on the pump
+  (`full()`); a member whose combine source is half parted is not combined;
+  one member at a time attaches to a tail; a cancelled member's processor
+  that lands on the plan's output track is not masked; a combined member
+  renders all its tracks in one step, so a heavy one can give up its bound
+  where two members would not (playback inv. 29). Gate owed, QBX-541, for
+  the `full()` case and the unmasked cancelled processor on the output track.
+- **The sweep fixture's limits.** (`s7:sweep-fixture-limits`) The fixture
+  has no positional source (the metronome), no parent left out of a
+  pre-roll set beside a staying child, and no generator-free departing
+  member, so a positional source not pulled in a pre-roll and that parent
+  starting as before (playback inv. 24) and the tail's early silence end
+  (inv. 22) are not swept, and no qxa asserts them.
+- **The sweep's model limits.** (`s7:sweep-model-limits`) The sweep models
+  no frozen inputs, pages or spans (playback inv. 37): an arriving root's
+  frozen read offsets moving during the job (inv. 29) and what the RT does
+  with frozen material are outside its model.
+- **A departing member with frozen inputs: gate owed, QBX-541.**
+  (`s7:gate-owed-departing-frozen-inputs`) A folder's unarmed children under
+  a departing member are read with the pump's try-lock, a miss silence and
+  counted (`frozenMisses()`, playback inv. 22); no case reaches it.
+- **Take-back paths gated by a unit case only.** (`s7:takeback-unit-only`)
+  The late answer to a take-back ask (`playback_test` "QBX-454" (8l)) and the
+  no-show of an anticipated wrap ((8x)) are gated by the unit case; no qxa
+  reaches either (playback inv. 34 (1)).
+- **Defensive take-back rules: gate owed, QBX-540.**
+  (`s7:gate-owed-takeback`) A take-back `aboutToSeek()` makes while the pump
+  withdraws an ask, the order inside the take-back (ownership last), and the
+  two defensive guards at a seek (`tailSeekExpected_`, the restart's
+  clock-jump bound) are reached by no sabotage arm (playback inv. 34 (1),
+  (4), (6)).
+- **A seek the monitor is not told of.** (`s7:unannounced-seek-caller`) The
+  product's only caller of `twSpeaker::requestSeek()` is
+  `SApplication::setGlobalLocatorPos()`, which calls
+  `SLiveMonitor::aboutToSeek()` first; a caller added later that moves the
+  engine without it would, after the claim, be a pump-side ask as a wrap is
+  (playback inv. 34 (3)).
+- **A short seek back inside a tail: gate owed, QBX-538.**
+  (`s7:gate-owed-short-seek-back`) A seek back by less than the pump's lead
+  plus a block while a tail is in flight is not repositioned, and every live
+  track may be silent for up to about 3 blocks (playback inv. 34 (5)).
+- **The adoption's spin on the tail's busy flag: gate owed, QBX-542.**
+  (`s7:gate-owed-adoption-spin`) The pump's adoption spins on the tail's busy
+  flag, an uncounted pump wait beside QBX-496's main-thread holders (playback
+  inv. 37).
 
 ---
 
@@ -1603,6 +1665,31 @@ job merge.)
   pass count, QBX-287 (c)'s storm, a T4 pull count).
 - **No forward references to flip**: `git grep -E "until M7|\(M7\)|M7's"`
   finds none that names this plan's M7.
+
+**Corrections from the build of M8 (QBX-507, 2027-01-01).**
+
+- **The register covers invs. 22-46 only** (the author): the NOT COVERED
+  items of invs. 1-21 predate this plan and are not live-transition items.
+- **Four labels, tightened, and no fifth** (the author, on a Fable review):
+  a `playback_test` unit case and a ticket without a cell are not labels,
+  because neither can be resolved by a checker beyond its spelling. A gap
+  owed a gate is a §7 `gate-owed-*` entry naming its ticket (QBX-538,
+  QBX-540, QBX-541, QBX-542, filed for it); U1 got its ticket (QBX-539) and
+  is a failing-cell label. The §7 entries M8 added are listed under §7,
+  each with its `s7:` anchor, for the author's signature.
+- **Tags, not prose parsing.** The M0 row's "each item gains its sweep cell
+  id" was done by `SWEPT` paragraphs, which a checker cannot tie to an
+  item; every item now carries `[NC-<inv>.<n>]` and one register row
+  (`playback/CONTRACT.md`, after inv. 46). Items that were definitions or
+  statements of design (inv. 29's re-chase deadline, inv. 33's re-chased
+  effect, inv. 38's two, inv. 44's) read BY DEFINITION / BY DESIGN, and
+  items a later ticket covered moved into their correction notes. 55 items:
+  1 passing cell, 5 failing cells, 4 qxa cases, 45 §7 entries (6 gate owed).
+- **Sabotaged**: a cell id deleted from `live_sweep_baseline.inc`
+  (`arriving.posted.aligngrow`) and a cell the sweep cannot generate
+  (`released.steady.jump`) each fail `tools/check_not_covered.py`; so do a
+  dropped inline tag, a missing qxa, a failing label on a passing cell and
+  a gate-owed §7 entry with its ticket removed.
 
 ---
 

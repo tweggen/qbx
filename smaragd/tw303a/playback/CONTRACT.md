@@ -998,17 +998,18 @@ Invariants:
     pump renders the heavy one never. End to end: shell inv. 97 item 3 (k).
     NOT COVERED: a departing member whose input is a device stream renders
     silence for its input from the hand-off (a monitored input ends there)
-    - no case monitors an audio input through a disarm while playing; a
-    worker slower than the pump's slack at the FIRST block (`starved`) is
-    counted, not faded; the early silence end is unit-untested (no case has a
-    generator-free departing member) and so is a departing member with frozen
-    inputs (a folder's unarmed children: read with the pump's try-lock, a miss
-    silence and counted, `frozenMisses()` on the tail).
+    - no case monitors an audio input through a disarm while playing
+    [NC-22.1]; a worker slower than the pump's slack at the FIRST block
+    (`starved`) is counted, not faded [NC-22.2]; the early silence end is
+    unit-untested (no case has a generator-free departing member) [NC-22.3],
+    and so is a departing member with frozen inputs (a folder's unarmed
+    children: read with the pump's try-lock, a miss silence and counted,
+    `frozenMisses()` on the tail) [NC-22.4].
     SWEPT (QBX-498, inv. 37): a worker slower than the first block is the
     forced-timeout cell `departing.inblock.seek.timeout` (P2=1000: the staying
     latent chain silent 1000 frames, P3=1). Not in the sweep: a device-stream
     input, a generator-free departing member, frozen inputs (the fixture has
-    none of them): `live_*` only.
+    none of them); each item's label is in the register below inv. 46.
 
 23. A BUSY PAGE CACHE AT A PAGE CROSSING IS NOT A MISS (QBX-464). The RT's
     page lookup (`updateFrozenPage()`) is `twComponent::getPageIfExists()`, a
@@ -1051,12 +1052,12 @@ Invariants:
     kept.
     NOT COVERED: a crossing while the held page is itself stale (an edit
     whose re-freeze has not reached the playhead) looks nothing up ahead and
-    misses on a busy lock as before; a cache lock held across the whole last
-    quarter of a page (no attempt succeeds) misses as before; a lookup inside
-    a page whose held page was dropped (a seek, a flip, a generation change)
-    has no look-ahead.
+    misses on a busy lock as before [NC-23.1]; a cache lock held across the
+    whole last quarter of a page (no attempt succeeds) misses as before
+    [NC-23.2]; a lookup inside a page whose held page was dropped (a seek, a
+    flip, a generation change) has no look-ahead [NC-23.3].
     SWEPT (QBX-498): not in the sweep - the frozen-page lookup is the RT's,
-    outside the live lane's owners: `live_*` and `playback_test` only.
+    outside the live lane's owners (the register's plan 61 §7 entry).
 
 24. A CHAIN THAT STARTS OVER IS PRE-ROLLED BEFORE ITS FIRST BLOCK (QBX-442;
     the author's `live-latent-effect-is-pre-rolled-at-arm`). A live latent
@@ -1126,19 +1127,21 @@ Invariants:
     `live_latent_rearm_siblings` (a restart while live, a re-arm inside the
     hand-back tail, a seek while armed, a track inside a folder).
     NOT COVERED: an audio-input track's latent effect at an arrival is
-    pre-rolled on SILENCE (the device stream before the arm is not kept);
-    a positional source is not pulled in a pre-roll; a parent left out of the
-    set (a staying child) starts as before, with its effects refilled; the
-    pre-roll runs on the pump thread, so a heavy chain lengthens the arm's
-    discarded work - on a kept run while playing QBX-460 moves it off the
-    critical path (inv. 29: the join worker pre-rolls the arriving tracks).
+    pre-rolled on SILENCE (the device stream before the arm is not kept)
+    [NC-24.1]; a positional source is not pulled in a pre-roll [NC-24.2]; a
+    parent left out of the set (a staying child) starts as before, with its
+    effects refilled [NC-24.3]; the pre-roll runs on the pump thread, so a
+    heavy chain lengthens the arm's discarded work - on a kept run while
+    playing QBX-460 moves it off the critical path (inv. 29: the join worker
+    pre-rolls the arriving tracks), so what stays on the pump is a seek's, a
+    wrap's, a transport edge's and a first arm's [NC-24.4].
     SWEPT (QBX-498, inv. 37): a seek that cancels the join mid-block leaves
     the staying latent chain un-pre-rolled - `rechased.cancelled.disarm`
     P2=1000 P3=1 (lat silent 1000 frames, then a step; a defect, listed in
     QBX-498; since QBX-521 fixed inv. 37's R1, `arriving.cancelled.*` shows
     the same P2=1000 P3=1).
-    An audio-input track and a positional source: not in the sweep, `live_*`
-    only.
+    An audio-input track and a positional source: not in the sweep (the
+    register's labels).
 
 25. A RESTART INSIDE A CHAIN PRE-ROLL RUNS THE PRE-ROLL AGAIN (QBX-476;
     plugins inv. 73 (c)). inv. 24's pre-roll is many renders, and the slot's
@@ -1218,9 +1221,9 @@ Invariants:
     channel through both disarms, sine windows, all four sections).
     NOT COVERED: a D-only flip whose pull starts on a page boundary with no
     page in hand and none in the cache at the old position fades from
-    silence as before (the old stream does not exist).
+    silence as before (the old stream does not exist) [NC-28.1].
     SWEPT (QBX-498): not in the sweep (no D-only flip: the fixture's plans
-    carry no backing delay): `live_*` only.
+    carry no backing delay).
 
 29. ONE LIVE WORKER JOB: WORK OFF THE PUMP'S CRITICAL PATH IS A MEMBER OF A
     `twLiveJob`, AND EACH MEMBER HAS A DIRECTION (QBX-506, plan 61 M7, §3.3
@@ -1311,9 +1314,11 @@ Invariants:
       sweep's `released.*` / `takenback.*` cells and the `live_handback_*`
       qxa cases the claim (arm (b), a tail left Arriving, leaves them
       unreached and failing). The sweep's log is byte for byte M6's.
-      NOT COVERED: the deadline of a re-chase is the bound's fixed part, not
-      its chase (the member's own work, which O10 sheds); chosen triples of the sweep and a threaded subset under load,
-      run continuously, are QBX-536.
+      BY DEFINITION (not a coverage gap): the deadline of a re-chase is the
+      bound's fixed part, not its chase (the member's own work, which O10
+      sheds).
+      NOT COVERED: chosen triples of the sweep and a threaded subset under
+      load, run continuously, are QBX-536 [NC-29.1].
     THE ARRIVING ROW - AN ARRIVING TRACK'S CHASE RUNS ON THE PUMP'S JOIN
     WORKER, AND ONLY THE ARRIVING TRACK WAITS (QBX-460; the author's
     `live-heavy-chase-off-critical-path`). After QBX-453 a kept arrival's
@@ -1425,9 +1430,10 @@ Invariants:
       while a join runs), its frozen copy in the job's plan stops from that
       adoption on (`twLiveJoin::muteFrozen()`), and it is summed into its
       parent from the hand-back on, faded in over fadeFrames. NOT COVERED:
-      an arriving root's alignDelay or frozen read offsets moving during the
-      job (the worker renders the job plan's until the hand-back, which
-      carries the delay lines; no gate measured a step from either). (A
+      an arriving root's alignDelay [NC-29.2] or frozen read offsets
+      [NC-29.3] moving during the job (the worker renders the job plan's
+      until the hand-back, which carries the delay lines; no gate measured a
+      step from either; the alignDelay is swept since QBX-498). (A
       second arrival while the job runs was chased on the pump, QBX-494:
       COVERED by QBX-501, see A SECOND ARRIVAL below.) An
       alignment line growing from none was a hole (QBX-493, fixed: every
@@ -1504,13 +1510,14 @@ Invariants:
       (Top armed inside Fold's job, its chase slow too: one hand-in, claimed
       within a step, no chase miss).
       NOT COVERED: an arrival when the job holds 16 members stays on the
-      pump (`full()`); a member whose combine source is half parted
-      (some of its parts a tail's) is not combined; one member at a time
-      attaches to a tail (another member's departing part is dropped to the
-      pump's rules, inv. 36 (c)'s form); a cancelled member's processor
-      that lands on the plan's output track is not masked; a combined
-      member renders all its tracks in one step, so a heavy member can give
-      up its bound where two separate members would not.
+      pump (`full()`) [NC-29.4]; a member whose combine source is half
+      parted (some of its parts a tail's) is not combined [NC-29.5]; one
+      member at a time attaches to a tail (another member's departing part
+      is dropped to the pump's rules, inv. 36 (c)'s form) [NC-29.6]; a
+      cancelled member's processor that lands on the plan's output track is
+      not masked [NC-29.7]; a combined member renders all its tracks in one
+      step, so a heavy member can give up its bound where two separate
+      members would not [NC-29.8].
       NO WORKER, NO JOIN: a synchronous harness that drives
       `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
       (QBX-443 / QBX-453's gates run there unchanged).
@@ -1544,22 +1551,22 @@ Invariants:
     a seek cancels it and the track still sounds);
     `live_heavy_arm_chase` (shell inv. 102 as amended: Stay continuous with
     no chase-miss allowance, one join, none late, no chase miss).
-    NOT COVERED: a RE-CHASED staying processor (its lag moved on a kept run,
-    QBX-443) is still chased on the pump at adoption - silencing a sounding
-    track at the cut while it waits is a design question left to the author
-    (Correction 2026-12-22: the author decided it, and a re-chased GENERATOR
-    now runs on this worker too - inv. 33);
-    a FIRST arm (a fresh pump, not a kept reposition: QBX-453 (2)) chases in
-    its block as before; an arriving track with a device input stays on the
-    pump's path; a cancelled join's tracks start over on the pump (a
-    synchronous chase, as every processor's at the seek that cancelled it)
-    when no arrival takes them over. (An arrival while a join is in flight
-    was chased on the pump: covered by QBX-501, above.)
+    (A RE-CHASED staying processor - its lag moved on a kept run, QBX-443 -
+    was still chased on the pump at adoption, a design question left to the
+    author. Correction 2026-12-22: the author decided it, and a re-chased
+    GENERATOR now runs on this worker too - inv. 33. An arrival while a join
+    is in flight was chased on the pump: covered by QBX-501, above.)
+    NOT COVERED: a FIRST arm (a fresh pump, not a kept reposition: QBX-453
+    (2)) chases in its block as before [NC-29.9]; an arriving track with a
+    device input stays on the pump's path [NC-29.10]; a cancelled join's
+    tracks start over on the pump (a synchronous chase, as every
+    processor's at the seek that cancelled it) when no arrival takes them
+    over [NC-29.11].
     SWEPT (QBX-498, inv. 37): an arrival while a join is in flight -
     `arriving.posted.arm` passes; a cancelled join - `arriving.cancelled.*`
     (P2=1000 P3=1 since QBX-521 fixed inv. 37's R1: D3, as in) `rechased.cancelled.*`
     (P2=1000: the staying latent chain silent 1000 frames, inv. 24's item). A first arm on a fresh pump and a device input: not in
-    the sweep (its pump is kept), `live_*` only.
+    the sweep (its pump is kept).
 
 30. THE PAGE IN HAND IS SERVED WHATEVER THE READAHEAD FRONTIER SAYS, AND A
     PLAYHEAD JUMP RESTARTS THE FRONTIER WITHOUT A DIP (QBX-483).
@@ -1620,18 +1627,27 @@ Invariants:
     pull whole, `PullExit::Full`, the fresh audio), and
     `live_latent_rearm_siblings` under load (0 in 60 runs).
     NOT COVERED: a jump onto a position with no page at all still misses
-    until one is frozen; a busy cache try-lock at the seek's own lookup (inv.
-    23's NOT COVERED: no look-ahead after a seek) is a miss as before.
+    until one is frozen [NC-30.1]; a busy cache try-lock at the seek's own
+    lookup (inv. 23's item NC-23.3: no look-ahead after a seek) is a miss as
+    before [NC-30.2].
     SWEPT (QBX-498): not in the sweep (a frozen-page miss, outside the live
-    lane's owners): `live_*` and `playback_test` only.
+    lane's owners).
 
 31. A SEEK OR A WRAP RESTARTS A HAND-BACK TAIL WHILE THE WORKER HOLDS ITS
     MEMBERS (QBX-481, inv. 22's CANCELLATION as amended; the author's scope
     addition of 2026-12-19: "so the departing track keeps sounding through
     the page latency").
-    (Since QBX-506, plan 61 M7: the DEPARTING row of inv. 29's job rule,
-    its seek and wrap before the claim. Kept under its number for the
-    references.)
+    A CONSEQUENCE (QBX-507, plan 61 M8) of inv. 29's DEPARTING row and
+    O1-O10: a seek or a wrap leaves the timeline, so every track the PUMP
+    owns starts over (inv. 24); a tail's members are not the pump's (O1,
+    inv. 38: the Tail owner until the claim), so they start over only in
+    their owner's step - the worker's restart here, the pump's after its
+    `pumpTake()` transfer since QBX-485 (inv. 34 (a)) - and never under two
+    renderers (O2, inv. 43). A claimed member is the freeze side's, which
+    only a take-back returns (inv. 34 (c)). The departing member's deadline
+    is the pump's read position (O9, inv. 41): what it misses there is a
+    counted miss, the come-in faded (A4), never doubled. The rule as built,
+    kept under this number for the references:
     A seek or a loop wrap inside the pre-render used to
     cancel the tail, so the departing track was SILENT at the new position
     until its re-summed page landed. That was 38912 frames at a page parked
@@ -1680,41 +1696,38 @@ Invariants:
     at the new position. `live_handback_seek_restart` (S)/(H)/(P)/(W) bound
     the come-in end to end (2048, 2048, 3072 frames; the wrap silent only up
     to the onset) and assert one sine after it.
-    CORRECTED BY QBX-485 (inv. 34): items (1), (2) and (4) below are no
-    longer so. A seek after the claim TAKES THE TAIL BACK (a clean ownership
-    transfer, not a second renderer); the PUMP makes the restart, so there
-    is no come-in; the monitor holds its claim instead of a positionless
-    `requestRestart()`. (3) stands.
-    NOT COVERED: (1) a seek AFTER the claim (the Handback stage, the freeze
-    path owns the members) still ends the tail, and the track is silent at
-    the new position until its page. Only a second renderer could fill that,
-    and the convention forbids one. (2) THE COME-IN IS A RESIDUAL. A real seek
-    has nothing queued at the new position, so the departing member misses
-    the block at it and the worker's first blocks: 2048 frames for the test
-    sine, 3072 for a paced worker, more for a latent chain's pre-roll. The
-    staying members do not wait for it (inv. 29's rule: only the arriving
-    track waits). With an immediate seek and a fast re-freeze, main's
-    cancellation dropped only 1024 frames there, so the restart costs one
-    block more in that case and saves up to 37 k frames in the others. (3) A
-    restart chases a note-on before the position as the freeze path does, so
-    a note held past the 4 s cap is QBX-445's limit, unchanged. (4) The
-    monitor's own `requestRestart()` names no position. A seek that the pump
-    never sees as leaving its timeline leaves the tail in `Restart`, still
-    played from the old buffer but never claimed, until `kDisarmTailMaxMs`
-    hands it back (`tailTimeouts`). A seek always moves the RT's clock, so no
-    case reaches this.
-    SWEPT (QBX-498, inv. 37): (1) a seek after the claim - `released.steady.seek`
-    P4=3401 (the departing track itself sounds; the 3401 are the staying
-    latent track's alignment line after the seek, the seek family below);
-    (2) the come-in - `departing.posted.seek`, `departing.inblock.seek` P4=3401
-    (the same). AFTER A SEEK OR A WRAP A TRACK WITH AN ALIGNMENT DELAY PLAYS
-    alignDelay - 1 block FRAMES OF MISPLACED MATERIAL (plus an effect's own
-    latency), THEN JUMPS uncrossfaded (`pump.steady.seek` P4=3754, every
-    seek/wrap cell; a defect, listed in QBX-498, the QBX-509 family). (3) a
-    note held past the cap: not in the sweep.
+    WAS UNGATED, CORRECTED BY QBX-485 (inv. 34), as first written here: (1)
+    a seek AFTER the claim (the Handback stage) ended the tail, the track
+    silent at the new position until its page - it TAKES THE TAIL BACK now,
+    a clean ownership transfer, not a second renderer; (2) THE COME-IN
+    RESIDUAL - a real seek has nothing queued at the new position, so the
+    departing member missed the block at it and the worker's first blocks
+    (2048 frames for the test sine, 3072 for a paced worker, more for a
+    latent chain's pre-roll; the staying members never waited for it) -
+    the PUMP makes the restart now, so there is no come-in; (4) the
+    monitor's own positionless `requestRestart()` (a seek the pump never
+    saw as leaving its timeline left the tail in `Restart` until
+    `kDisarmTailMaxMs`) - the monitor holds its claim instead. Each is
+    swept (QBX-498, inv. 37): (1) `released.steady.seek` P4=3401 (the
+    departing track itself sounds; the 3401 are the staying latent
+    track's alignment line after the seek), (2) `departing.posted.seek`,
+    `departing.inblock.seek` P4=3401 (the same). AFTER A SEEK OR A WRAP A
+    TRACK WITH AN ALIGNMENT DELAY PLAYS alignDelay - 1 block FRAMES OF
+    MISPLACED MATERIAL (plus an effect's own latency), THEN JUMPS
+    uncrossfaded (`pump.steady.seek` P4=3754, every seek/wrap cell; D2,
+    QBX-518, and the QBX-509 family).
+    NOT COVERED: a restart chases a note-on before the position as the
+    freeze path does, so a note held past the 4 s cap is QBX-445's limit,
+    unchanged (not in the sweep) [NC-31.1].
 
 32. THE LIVE LANE'S GATE IS TAKEN PER SERVED PAGE, NOT PER PULL (QBX-481).
-    One pull can cross a page boundary into a page of ANOTHER epoch. The
+    A CONSEQUENCE (QBX-507, plan 61 M8) of the ring/root epoch protocol
+    plan 61 §7 keeps (instance sharing with the freeze path, shell inv. 97
+    item 3) and O9 (inv. 41): a departing member's material has two copies,
+    the ring's and the root page's, and a frame is counted once at what the
+    RT consumed - so the ring's verdict is taken for each span of one epoch
+    the RT served, never once for a pull that crosses epochs. The rule as
+    built: one pull can cross a page boundary into a page of ANOTHER epoch. The
     re-summed page that brings a departing track back can end at the
     boundary while the next page is still proposal 16's stale fallback,
     which lacks the track, or the other way round. The ring's verdict
@@ -1740,23 +1753,31 @@ Invariants:
     alternating epochs is 1.0 on every frame with 3 hard edges, where one
     verdict loses 7 of 16 frames. End to end: `live_handback_seek_restart`
     (S)'s sine residual, 0 bad in 24 runs (6 of them split).
+    QBX-485 (inv. 34): the hard edge is where a span crosses into or out of
+    a page that HOLDS the departing members, the disarm cut's epoch or a
+    retake window's edge alike (`twlive::departingHeld()`); a take-back's
+    own seam at one position is the engine's retake seam, not a span edge.
     NOT COVERED: the RESAMPLING pull path (device rate not the project rate)
-    reports no spans and keeps the one verdict. An ARM seam at a page
-    boundary (the mirror, QBX-444) is gated per span but not made hard. At
-    a hard edge where the page's copy and the ring's differ (a note held
-    past the cap, QBX-445), the edge steps by that difference. QBX-485 (inv.
-    34): the hard edge is where a span crosses into or out of a page that
-    HOLDS the departing members, the disarm cut's epoch or a retake window's
-    edge alike (`twlive::departingHeld()`); a take-back's own seam at one
-    position is the engine's retake seam, not a span edge.
+    reports no spans and keeps the one verdict [NC-32.1]. An ARM seam at a
+    page boundary (the mirror, QBX-444) is gated per span but not made hard
+    [NC-32.2]. At a hard edge where the page's copy and the ring's differ (a
+    note held past the cap, QBX-445), the edge steps by that difference
+    [NC-32.3].
     SWEPT (QBX-498): not in the sweep (the sweep's RT pulls at the project
-    rate, and spans are the engine's): `live_*` only.
+    rate, and spans are the engine's).
 
 33. A STAYING GENERATOR WHOSE MAPPING MOVED IS RE-CHASED ON THE JOIN WORKER,
     AND ONLY THAT TRACK WAITS (QBX-482; the author's `live-rechase-of-
     staying-track-on-join-worker`).
-    (Since QBX-506, plan 61 M7: the RE-CHASED row of inv. 29's job rule.
-    Kept under its number for the references.)
+    A CONSEQUENCE (QBX-507, plan 61 M8) of inv. 29's RE-CHASED row and
+    O1-O10: the moved generator is an INSERT OVERRIDE (O1, inv. 38), so by
+    O2 (inv. 43) the pump renders its track but not that insert, and by O8
+    (inv. 40) asks it nothing under the worker's lock; the worker writes
+    its output to the re-chase's own record (O3/O4, invs. 44-45); material
+    it never rendered is missing, silence then a fade-in (O6, inv. 46); its
+    deadline is inv. 29's bound (O9, inv. 41), and late it sheds before a
+    tail and never at a staying member's cost (O10, inv. 42). The rule as
+    built, kept under this number for the references:
     Inv. 29 took an ARRIVING track's chase off
     the pump; a STAYING one whose lag moved on a kept run (D 0 <-> 4800 when
     another member arms or disarms a latent effect: a folder instrument's
@@ -1905,33 +1926,38 @@ Invariants:
     fails "QBX-482" (renders while joined, resets, gap) and all three
     cases; S5 a KEPT mapping re-chased fails "QBX-460" and "QBX-482" (the
     staying track reset, dark) and `live_heavy_arm_chase` (Stay dark 25481).
-    S6, the disarm deferral removed, passes every gate: not gated (below).
+    S6, the disarm deferral removed, passed every gate then (gated since
+    QBX-486: inv. 35).
     S7 no self-requested kept reposition fails (U) (16384 frames dark, the
     heavy generator reset twice, the light one once, 0 misses counted).
-    NOT COVERED: a re-chased EFFECT (a live-owned effect's lag cannot move
-    without its generator's; an effect whose chain pre-roll restarts is inv.
-    24's, on the pump); a re-chase while a join is already in flight (one
-    join at a time: it is chased on the pump, QBX-443's early chase, as an
-    arrival in flight is) (Correction 2026-12-30, QBX-501: covered now - it
-    is a member of the running job, inv. 29's A SECOND ARRIVAL; the sweep's
-    `rechased.*.arm` cells and P6); a first arm on a fresh pump; the disarm-during-a-
-    re-chase deferral is not exercised by any gate (no case disarms the
-    re-chased track while its chase runs); Windows and macOS.
-    (Correction 2026-12-22, QBX-486: the deferral is gated now - inv. 35,
-    where the departing track's own material at that disarm is NOT COVERED.)
-    (Correction 2026-12-23, QBX-488: covered now - inv. 36.)
-    SWEPT (QBX-498, inv. 37): a re-chase while a join is in flight -
-    `rechased.posted.laggrow`, `rechased.inblock.laggrow` pass; the disarm
-    during a re-chase - `rechased.posted.disarm`, `rechased.inblock.disarm`
-    pass. A re-chased effect and a first arm: not in the sweep.
+    BY DESIGN (not a coverage gap): there is no re-chased EFFECT - a
+    live-owned effect's lag cannot move without its generator's, and an
+    effect whose chain pre-roll restarts is inv. 24's, on the pump.
+    (Was ungated, now covered: a re-chase while a join is already in flight
+    was chased on the pump (QBX-443's early chase) - since QBX-501 a member
+    of the running job, inv. 29's A SECOND ARRIVAL, swept in
+    `rechased.posted.laggrow`, `rechased.inblock.laggrow` and the
+    `rechased.*.arm` cells with P6; the disarm-during-a-re-chase deferral -
+    gated since QBX-486 (inv. 35), the departing track's own material at
+    that disarm built by QBX-488 (inv. 36), swept in
+    `rechased.posted.disarm` and `rechased.inblock.disarm`, both passing.)
+    NOT COVERED: a first arm on a fresh pump (not in the sweep) [NC-33.1];
+    Windows and macOS [NC-33.2].
 
 34. A SEEK OR A WRAP INSIDE A HAND-BACK TAIL COSTS THE DEPARTING TRACK
     NOTHING, BEFORE THE CLAIM OR AFTER IT (QBX-485; the author's
     `seek-inside-handback-no-gap` and `seek-after-handback-claim-takes-tail-
     back`, 2026-12-21).
-    (Since QBX-506, plan 61 M7: the DEPARTING row of inv. 29's job rule,
-    its seek and wrap on either side of the claim. Kept under its number
-    for the references.)
+    A CONSEQUENCE (QBX-507, plan 61 M8) of inv. 29's DEPARTING row at a
+    seek or a wrap, either side of the claim, and O1-O10: each of the three
+    edges it uses - the pump's take (`pumpTake()`, Tail -> Pump and back),
+    the claim (Tail -> Freeze) and the take-back (Freeze -> Tail) - is one
+    ownership transfer (O1, inv. 38; the Dekker pair and the monitor keep
+    their authority, T1/T2), so no processor ever has two renderers (O2,
+    inv. 43); the departing member's deadline is the pump's read position
+    (O9, inv. 41), which the pump meets by rendering the restart itself
+    while it owns the members. The rule as built, kept under this number
+    for the references:
     Inv. 31 restarted the tail on the WORKER, so the
     departing track came in 2048 - 3072 frames late at the new position,
     faded; and a seek after the monitor's CLAIM ended the tail, the track
@@ -2107,47 +2133,53 @@ Invariants:
     sounds - its claim, made inside the window, is asked back ahead of the
     wrap too - and only the counters fail there; the hold's own sound is
     gated by (8n).
-    NOT COVERED: (1) CORRECTED BY QBX-487 ((d)): a wrap after the claim is
-    seen coming. Still not covered: a monitor that has not answered the ask
-    within the window (a main thread blocked over 200 ms) - the fallback,
-    the member absent until the answer, then faded in (counted:
-    `tailLateTakeBacks`); a take-back `aboutToSeek()` makes while the pump
-    withdraws an ask is unretaken too (the seek then restarts the tail from
-    Complete, as a seek before the claim; no arm reaches that order); and
-    the no-show is gated by `playback_test` (8x) only (no qxa switches the
-    cycle off inside the window). (2) The
-    restart's chase pre-roll is charged to the live thread at a seek, like an
-    armed heavy track's (a seek already re-chases every live track there);
-    a budgeted or worker-side restart that still meets the first block is
-    not done. (3) A seek the monitor is not told of first (a caller that
-    moves the engine without `setGlobalLocatorPos()`) after the claim is a
-    pump-side ask, as a wrap. (4) The order inside the take-back (ownership
-    last) is the arm's; no gate sabotages it. (5) A seek BACK by less than
-    the pump's lead plus a block, while a tail is in flight, is not seen by
-    the clock and, its request now keeping the queued run, is not
-    repositioned: every live track is silent until the clock reaches the
-    queued entries (at most the lead plus a block, ~3 blocks). (6) Two
-    guards are defensive and no arm catches them now that the seek's own
-    request keeps the queued run: the jump after that request is never
-    excused as a catch-up (`tailSeekExpected_`), and the restart does not
-    render on past a clock that jumped by more than the catch-up bound
-    (both sabotaged together: `live_handback_seek_restart` 6 of 6 passed).
-    (7) The arm window and `wholeTag` are gated only by the unit verdicts
-    and by (W) under load (the stale page is served in about 3 runs of 8
-    under 10 spinners, so a sabotaged arm fails in about 1 of 8). Windows and
-    macOS.
-    SWEPT (QBX-498, inv. 37): a monitor that does not answer the ask -
-    monitor-side: `live_*` only; a take-back then a seek -
+    (1) A wrap after the claim was not seen coming: CORRECTED BY QBX-487
+    ((d)). A monitor that has not answered the ask within the window (a
+    main thread blocked over 200 ms) takes the fallback - the member absent
+    until the answer, then faded in (counted: `tailLateTakeBacks`) - GATED
+    BY THE UNIT CASE `playback_test` (8l); the no-show is GATED BY THE UNIT
+    CASE (8x). SWEPT (QBX-498, inv. 37): a take-back then a seek -
     `takenback.steady.seek` P4=3401 (the seek family of inv. 31); a worker
-    that holds the members past the pump's wait - `departing.inblock.seek.timeout`,
-    `departing.inblock.wrap.timeout` (P2=1000, P3=1).
+    that holds the members past the pump's wait -
+    `departing.inblock.seek.timeout`, `departing.inblock.wrap.timeout`
+    (P2=1000, P3=1; D3, QBX-513).
+    NOT COVERED: (1) no qxa reaches the late answer (8l) [NC-34.1] or the
+    no-show (8x) - no qxa switches the cycle off inside the window
+    [NC-34.2]; a take-back `aboutToSeek()` makes while the pump withdraws an
+    ask is unretaken too (the seek then restarts the tail from Complete, as
+    a seek before the claim; no arm reaches that order) [NC-34.3]. (2) The
+    restart's chase pre-roll is charged to the live thread at a seek, like
+    an armed heavy track's (a seek already re-chases every live track
+    there); a budgeted or worker-side restart that still meets the first
+    block is not done [NC-34.4]. (3) A seek the monitor is not told of first
+    (a caller that moves the engine without `setGlobalLocatorPos()`) after
+    the claim is a pump-side ask, as a wrap; the product has no such caller
+    [NC-34.5]. (4) The order inside the take-back (ownership last) is the
+    arm's; no gate sabotages it [NC-34.6]. (5) A seek BACK by less than the
+    pump's lead plus a block, while a tail is in flight, is not seen by the
+    clock and, its request now keeping the queued run, is not repositioned:
+    every live track is silent until the clock reaches the queued entries
+    (at most the lead plus a block, ~3 blocks) [NC-34.7]. (6) Two guards are
+    defensive and no arm catches them now that the seek's own request keeps
+    the queued run: the jump after that request is never excused as a
+    catch-up (`tailSeekExpected_`), and the restart does not render on past
+    a clock that jumped by more than the catch-up bound (both sabotaged
+    together: `live_handback_seek_restart` 6 of 6 passed) [NC-34.8]. (7) The
+    arm window and `wholeTag` are gated only by the unit verdicts and by (W)
+    under load (the stale page is served in about 3 runs of 8 under 10
+    spinners, so a sabotaged arm fails in about 1 of 8) [NC-34.9]. Windows
+    and macOS [NC-34.10].
 
 35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
     THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO
     REPUBLISH WHILE A JOB RUNS WAITS FOR THE WORKER (QBX-486).
-    (Since QBX-506, plan 61 M7: inv. 29's A CHANGE OF DIRECTION, Re-chased
-    to Departing, while the worker is inside a block. Kept under its number
-    for the references.)
+    A CONSEQUENCE (QBX-507, plan 61 M8) of inv. 29's A CHANGE OF DIRECTION
+    (Re-chased -> Departing) while the worker is inside a block, and O1-O10:
+    a processor passes from the join to the tail in one transfer (O1, inv.
+    38), so the tail may render it only once the join has let go (O2, inv.
+    43), and no pump call waits for a lock on a processor the pump does not
+    own (O8, inv. 40). The rule as built, kept under this number for the
+    references:
     Inv. 33's
     deferral had no gate (QBX-482's S6 passed everything): a synchronous
     harness steps the pump and its workers one after another, so the pump
@@ -2192,8 +2224,8 @@ Invariants:
     250 ms, all lanes disarmed 60 ms after the arm: Fold's sine missing only
     for the re-chase's bound, 40000 frames, never stepping) is registered
     DISABLED: 2 of 25 quiet runs (0 of 10 under ten spinners) take the
-    flaky path in NOT COVERED below; it passes in the rest and is run by
-    hand.
+    flaky path described below (main's state before QBX-488); it passes in
+    the rest and is run by hand.
     SABOTAGE (each arm from its own saved bytes, rebuilt, restored,
     rebuilt): S6 (QBX-482's: the deferral removed) fails "QBX-486" (1), (3)
     and (S) - handed off inside the block, the tail worker rendering the
@@ -2212,8 +2244,10 @@ Invariants:
     the job's RECORDS - the re-chase's record of its assembled block and an
     arriving root's output record, inv. 36 - not a buffer of the job's that
     the tail asks the job to copy.)
-    NOT COVERED - AN OPEN DECISION: THE DEPARTING TRACK'S OWN MATERIAL AT
-    THAT DISARM. The job that was re-chasing the generator is cancelled, so
+    WAS AN OPEN DECISION, DECIDED AND BUILT BY QBX-488 (inv. 36; swept since
+    QBX-498 in `rechased.posted.disarm` and `rechased.inblock.disarm`, both
+    passing): THE DEPARTING TRACK'S OWN MATERIAL AT THAT DISARM. As
+    measured before QBX-488: the job that was re-chasing the generator is cancelled, so
     the tail worker must chase it at the tail's first block; the run-out
     rule (inv. 22) finds nothing published there and cancels the tail, and
     the departing track - the generator AND the rest of its material - is
@@ -2233,22 +2267,29 @@ Invariants:
     A hand-back drop (live-handback-no-doubling-not-accepted); the fix is a
     design choice (QBX-486's report: keep the job and hand its buffer to the
     tail, or let the tail come in faded after its own chase) and is not
-    made. Also not covered: the monitor publishes the tail plan about 265 ms
-    after the disarm's first plan in that case (about the worker's 250 ms
-    chase), so the product never reached the deferral on this box; Windows
-    and macOS.
-    SWEPT (QBX-498, inv. 37): the disarm of the re-chased generator, posted
-    and inside a worker block - `rechased.posted.disarm`,
-    `rechased.inblock.disarm` pass (P1=0 P2=0/0/0 P3=0 P4=0); after a cancel
-    - `rechased.cancelled.disarm` P2=1000 P3=1 (the cancel family of inv. 24).
+    made (then; QBX-488 made it).
+    NOT COVERED: the monitor publishes the tail plan about 265 ms after the
+    disarm's first plan in that case (about the worker's 250 ms chase), so
+    the product never reached the deferral on this box; since QBX-488 the
+    deferral is reached only after a cancel, swept in
+    `rechased.cancelled.disarm` P2=1000 P3=1 (D3, the cancel family of inv.
+    24) [NC-35.1]; Windows and macOS [NC-35.2].
 
 36. A DISARM OF A TRACK THE JOIN WORKER STILL RENDERS PART OF HANDS THE
     JOB'S BUFFER TO THE TAIL; THE JOB IS NOT CANCELLED (QBX-488; the
     author's `disarm-mid-rechase-hands-join-buffer-to-tail`, the O1 of
     QBX-486's report).
-    (Since QBX-506, plan 61 M7: inv. 29's A CHANGE OF DIRECTION, Arriving
-    or Re-chased to Departing, the part passed to the tail worker's instance
-    by its records. Kept under its number for the references.)
+    A CONSEQUENCE (QBX-507, plan 61 M8) of inv. 29's A CHANGE OF DIRECTION
+    (Arriving or Re-chased -> Departing) and O1-O10: the part moves to the
+    tail worker's instance by passing its RECORDS, each keeping its one
+    writer until the hand-over at the job's frontier (O3, inv. 44) and
+    nothing below that frontier rewritten (O4, inv. 45); from the frontier
+    the tail owns the processors and continues their runs (O1/O2, invs. 38,
+    43), so the part is never rendered by both workers and never chased
+    twice; a lag that grows holds the run and replays the difference from
+    the generator's material record, material it never rendered being
+    missing (O6, inv. 46). The rule as built, kept under this number for
+    the references:
     "Part" is a generator the job re-chases (inv. 33) or
     a track the job brings in (inv. 29). Inv. 35 cancelled the job there. The
     tail worker then had to chase the generator again at the tail's first
@@ -2345,7 +2386,7 @@ Invariants:
       repositions the processors with every member. On the pump it waits
       for that up to 50 ms (one worker block), else the worker's restart is
       the fallback (`tailPumpTakeMisses()`).
-      THE 2-IN-25 WHOLE-LANE DARK (QBX-486's NOT COVERED, found here). The
+      THE 2-IN-25 WHOLE-LANE DARK (QBX-486's open item, inv. 35, found here). The
       product's disarm is two plans. The first (the arrival out, D back)
       cancelled the job; when the cancelled job let go, `releaseJoin(forget)`
       gave the generator back to the PUMP with its continuity forgotten, and
@@ -2409,21 +2450,19 @@ Invariants:
     passed. An earlier arm, the job's done target ignoring the tail
     (`setTailAt()`), failed nothing. The target was redundant (the tail
     renders inside the margin) and was removed.
-    NOT COVERED (as of QBX-488; the first two are covered since QBX-490,
-    below): a lag that GROWS while the job runs still cancels it (a
-    generator's material cannot go back: it is chased again, on the pump
-    or the tail, as before). A tail plan adopted while the tail is already
-    Running (a second disarm inside the first tail) does not take a job's
-    parts: the job is cancelled and inv. 35's deferral applies. Neither
-    case is reached by any gate. A job processor whose plan maps it to a pump
-    track (re-armed after its tail was cancelled) ends the job, as before.
-    Windows and macOS.
-    SWEPT (QBX-498, inv. 37): a second disarm inside a running tail - the
-    monitor finishes the first hand-back first (SLiveMonitor::reconcile);
+    (As of QBX-488 two cases were ungated, both covered since QBX-490,
+    below: a lag that GROWS while the job runs cancelled it - now held,
+    swept in `rechased.inblock.laggrow`, passing; a tail plan adopted while
+    the tail is already Running (a second disarm inside the first tail) did
+    not take a job's parts - now (c), dropped from the job.)
+    NOT COVERED: a second disarm inside a running tail - the monitor
+    finishes the first hand-back first (SLiveMonitor::reconcile); swept in
     `departing.posted.disarm`, `departing.complete.disarm` P3=1,
     `departing.inblock.disarm` P3=2: the first departing track is cut hard
-    from the ring and absent until its re-summed page lands (inv. 37's D6);
-    a lag that grows while the job runs - `rechased.inblock.laggrow` passes.
+    from the ring and absent until its re-summed page lands (inv. 37's D6,
+    QBX-515) [NC-36.1]. A job processor whose plan maps it to a pump track
+    (re-armed after its tail was cancelled) ends the job, as before: its
+    tracks start over on the pump [NC-36.2]. Windows and macOS [NC-36.3].
     AMENDED (QBX-490): A LAG THAT GROWS WHILE THE JOB HOLDS THE GENERATOR,
     AND A PART THAT DEPARTS UNDER A TAIL ALREADY HANDED OFF, KEEP THE JOB.
     Each processor is still chased ONCE.
@@ -2569,14 +2608,13 @@ Invariants:
     there.
     B10 (the worker never naps out of step) 4, only with (GC)'s grow larger
     than the buffer ((GC) at 9600 did not reach it: 0).
-    NOT COVERED: a lag that moves for an ARRIVING root of a running job
-    (inv. 29's mapping) still cancels the job (one join at a time; a second
-    latent ARM during the job is that case for the arrival) (Correction
-    2026-12-27, QBX-492: covered now, inv. 29's QBX-492 correction). A light
-    generator grown before its history reaches back far enough is silent
-    for the material it never rendered ((GL)'s dip): the price of one chase
-    per processor. A shrink's seam is not crossfaded (as before). Windows
-    and macOS.
+    (A lag that moves for an ARRIVING root of a running job cancelled the
+    job - covered since QBX-492, inv. 29's QBX-492 correction; swept in
+    `arriving.*.laggrow`.)
+    NOT COVERED: a light generator grown before its history reaches back far
+    enough is silent for the material it never rendered ((GL)'s dip): the
+    price of one chase per processor (A4) [NC-36.4]. A shrink's seam is not
+    crossfaded (as before; D5, QBX-516) [NC-36.5].
     SWEPT (QBX-498, inv. 37): the shrink's seam - `rechased.complete.lagshrink`
     P4=1 (one hard jump); shrink then grow back - `rechased.posted.shrinkgrow`
     and `rechased.inblock.shrinkgrow` pass, `rechased.complete.shrinkgrow`
@@ -2671,13 +2709,17 @@ Invariants:
     pump rendering a masked track, the re-chase fade skipped, one tail block
     dropped, the observer off, the park off, the wake on the parked
     worker's thread - each fails the gate.
-    NOT COVERED: the monitor-side items (`live_*` only); the pump's
-    adoption spin on the tail's busy flag (not a counted wait); an
-    unannounced wrap's anticipation window (QBX-487's gates; so a tail
-    context's wrap cell is model-limited); PDC's backing delay D and its
-    flips (a sweep plan moves one lag, not the graph's alignment); a real
-    re-freeze time (the model's is fixed); device inputs, frozen inputs,
-    pages and spans; Windows and macOS.
+    What the sweep leaves to the monitor side is labelled item by item in
+    the register below inv. 46, each with its label (the `live_*` case
+    where one gates it).
+    NOT COVERED: the pump's adoption spin on the tail's busy flag (not a
+    counted wait) [NC-37.1]; an unannounced wrap's anticipation window
+    (QBX-487's gates; so a tail context's wrap cell is model-limited:
+    `released.steady.wrap`, U1) [NC-37.2]; PDC's backing delay D and its
+    flips (a sweep plan moves one lag, not the graph's alignment) [NC-37.3];
+    a real re-freeze time (the model's is fixed) [NC-37.4]; device inputs
+    [NC-37.5]; frozen inputs, pages and spans [NC-37.6]; Windows and macOS
+    [NC-37.7].
 38. EVERY TRACK OF THE LIVE LANE HAS ONE OWNER (QBX-499, plan 61 O1, M1) -
     MAINTAINED BY THE PUMP, AND SINCE M2 (QBX-500, inv. 43) THE PUMP'S ONE
     OWNERSHIP READ. The owner is the freeze path, the
@@ -2722,8 +2764,8 @@ Invariants:
     and the job's, inv. 29 - so the counter stays as a witness, 0). Sabotaged: the tail
     hand-off's mirror skipped, the same mirror one wake late, the
     take-back's mirror skipped - each gives disagreements in the cells that
-    reach it. NOT COVERED: a main-thread edge between two of the pump's
-    reads of the tail's state is mirrored at the second (by design: the
+    reach it. BY DESIGN (not coverage gaps): a main-thread edge between two
+    of the pump's reads of the tail's state is mirrored at the second (the
     check reads the same observation); the adoption's own edges are derived
     from the plan it adopts, so the check sees a wrong adoption edge only
     in the wakes after it.
@@ -2762,8 +2804,8 @@ Invariants:
     is not 0 FAILS (M2). The try-lock of the latency poll never blocks and
     is not reported. Main-thread holders of a pump-owned slot's mutex are
     outside it (QBX-496). MEASURED: 0 in every cell (134) at M1 and at M2.
-    NOT COVERED: a job cancelled at an adoption leaves its tracks the
-    pump's in the table while its worker may still be inside a block
+    UNGATED AT M1/M2 (covered since QBX-501, below): a job cancelled at an
+    adoption left its tracks the pump's in the table while its worker may still be inside a block
     (`ownerPredicateConflicts()` counts the state; no gate reaches it: 0 in
     every cell and case), so a pump render there would wait for the
     worker's lock - as it did before M2; the adoption's moved-mapping scan
@@ -2878,9 +2920,9 @@ Invariants:
     same index. Gates: `playback_test` "QBX-502 (C)" (a new member put first
     moves every line's index; by identity A continues A's record, its ring
     moved, and B starts empty). SABOTAGED: carry by plan index - "QBX-502
-    (C)" fails, and 72 sweep cells. NOT COVERED: the one writer is the
-    owner's by the ownership rule (inv. 43) and the workers' member sets;
-    the record does not check who writes it.
+    (C)" fails, and 72 sweep cells. BY DESIGN (not a coverage gap): the one
+    writer is the owner's by the ownership rule (inv. 43) and the workers'
+    member sets; the record does not check who writes it.
 45. A WRITTEN FRAME IS NEVER OVERWRITTEN (QBX-502, plan 61 O4, M4).
     `twLiveOutputRecord::write()` appends at `frontier` and advances it;
     `floor` follows so that at most `cap` frames are held, and a ring
@@ -2924,6 +2966,88 @@ Invariants:
     sweep and QBX-493's no-hole case do not (that case's grows stay inside
     the history, so no fade-in runs); (d) skip the timeline's zeroing at a
     seek - "QBX-442 (3)"'s QBX-502 check fails, nothing else.
+
+
+### The NOT COVERED register (invs. 22-46; QBX-507, plan 61 M8)
+
+Every NOT COVERED item of invs. 22-46 carries a tag `[NC-<inv>.<n>]` where it
+is stated, and has exactly one row here with exactly one of four labels
+(plan 61 §8, M8; the author's decision of 2027-01-01):
+
+- `cell <id>` - a sweep cell (inv. 37) that reaches the item and is pinned
+  PASSING in `live_sweep_baseline.inc`;
+- `failing <id> QBX-<n>` - a sweep cell pinned FAILING, with the ticket that
+  fixes it;
+- `qxa live_<name>` - a monitor-side item, gated by that
+  `smaragd/tests/cases/live_<name>.qxa`;
+- `s7 <anchor>` - an entry of plan 61 §7 ("What this plan will NOT fix"),
+  named by its `s7:<anchor>`; an anchor `gate-owed-*` names the ticket that
+  owes the gate.
+
+A `playback_test` unit case or a ticket without a cell is not a label: a gap
+owed a gate is a §7 "gate owed" entry. A definition or a statement of design
+is not a NOT COVERED item (it reads BY DESIGN or BY DEFINITION). Invs. 1-21
+are outside the register: their items predate plan 61 and are not
+live-transition items. Invs. 31-36 are stated as consequences of O1-O10
+(invs. 37-46) and inv. 29's direction table since M8. Gated by
+`tools/check_not_covered.py` (in `ci/gates.sh`), which also prints the count
+per label, so the growth of §7 is visible.
+
+    NC-22.1   s7 live-input                                   - a departing member's device-stream input ends at the hand-off
+    NC-22.2   failing departing.inblock.seek.timeout QBX-513  - a worker slower than the pump's slack at the tail's first block
+    NC-22.3   s7 sweep-fixture-limits                         - the tail's early silence end (no generator-free departing member)
+    NC-22.4   s7 gate-owed-departing-frozen-inputs            - a departing member with frozen inputs
+    NC-23.1   s7 frozen-page-misses                           - a crossing while the held page is stale
+    NC-23.2   s7 frozen-page-misses                           - a cache lock held through a page's last quarter
+    NC-23.3   s7 frozen-page-misses                           - no look-ahead after the held page was dropped
+    NC-24.1   s7 live-input                                   - an audio-input track's latent effect pre-rolled on silence
+    NC-24.2   s7 sweep-fixture-limits                         - a positional source not pulled in a pre-roll
+    NC-24.3   s7 sweep-fixture-limits                         - a parent left out of the pre-roll set
+    NC-24.4   s7 seeks-wraps                                  - the pre-roll of a seek, wrap, transport edge or first arm on the pump
+    NC-28.1   s7 frozen-page-misses                           - a D-only flip with no old page fades from silence
+    NC-29.1   s7 triples                                      - chosen triples and a threaded run (QBX-536)
+    NC-29.2   cell arriving.posted.aligngrow                  - an arriving root's alignDelay moving during the job
+    NC-29.3   s7 sweep-model-limits                           - an arriving root's frozen read offsets moving during the job
+    NC-29.4   s7 capacity-and-combine                         - an arrival when the job holds 16 members (full())
+    NC-29.5   s7 capacity-and-combine                         - a half-parted combine source is not combined
+    NC-29.6   s7 capacity-and-combine                         - one member at a time attaches to a tail
+    NC-29.7   s7 capacity-and-combine                         - a cancelled member's processor on the output track is not masked
+    NC-29.8   s7 capacity-and-combine                         - a heavy combined member gives up its bound
+    NC-29.9   s7 seeks-wraps                                  - a first arm on a fresh pump chases in its block
+    NC-29.10  s7 live-input                                   - an arrival with a device input stays on the pump
+    NC-29.11  s7 join-cancelled                               - a cancelled join's tracks start over on the pump
+    NC-30.1   s7 frozen-page-misses                           - a jump onto a position with no page misses
+    NC-30.2   s7 frozen-page-misses                           - a busy lookup at a seek is a miss
+    NC-31.1   s7 caps                                         - a restart chases a note held past the 4 s cap
+    NC-32.1   s7 resampling-platforms                         - the resampling pull path keeps one verdict
+    NC-32.2   qxa live_flip_staying_folder                    - an arm seam at a page boundary, gated per span, not made hard
+    NC-32.3   s7 caps                                         - a hard edge steps where the page and the ring differ (held note)
+    NC-33.1   s7 seeks-wraps                                  - a first arm on a fresh pump
+    NC-33.2   s7 resampling-platforms                         - Windows and macOS
+    NC-34.1   s7 takeback-unit-only                           - a late answer to a take-back ask: no qxa
+    NC-34.2   s7 takeback-unit-only                           - the no-show of an anticipated wrap: no qxa
+    NC-34.3   s7 gate-owed-takeback                           - a take-back while the pump withdraws an ask
+    NC-34.4   s7 seeks-wraps                                  - the restart's pre-roll charged to the live thread at a seek
+    NC-34.5   s7 unannounced-seek-caller                      - a seek the monitor is not told of first
+    NC-34.6   s7 gate-owed-takeback                           - the order inside the take-back
+    NC-34.7   s7 gate-owed-short-seek-back                    - a seek back by less than the lead plus a block
+    NC-34.8   s7 gate-owed-takeback                           - the two defensive guards at a seek
+    NC-34.9   qxa live_handback_seek_restart                  - the arm window and wholeTag, (W) under load
+    NC-34.10  s7 resampling-platforms                         - Windows and macOS
+    NC-35.1   failing rechased.cancelled.disarm QBX-513       - the deferral, reached only after a cancel
+    NC-35.2   s7 resampling-platforms                         - Windows and macOS
+    NC-36.1   failing departing.posted.disarm QBX-515         - a second disarm inside a running tail
+    NC-36.2   s7 join-cancelled                               - a job processor mapped to a pump track ends the job
+    NC-36.3   s7 resampling-platforms                         - Windows and macOS
+    NC-36.4   s7 caps                                         - a light generator grown before its history reaches back (A4)
+    NC-36.5   failing rechased.complete.lagshrink QBX-516     - a shrink's seam is not crossfaded (D5)
+    NC-37.1   s7 gate-owed-adoption-spin                      - the adoption's spin on the tail's busy flag
+    NC-37.2   failing released.steady.wrap QBX-539            - an unannounced wrap's anticipation window (U1)
+    NC-37.3   qxa live_flip_staying_latent                    - PDC's backing delay D and its flips
+    NC-37.4   qxa live_handback_seek_restart                  - a real re-freeze time
+    NC-37.5   s7 live-input                                   - device inputs
+    NC-37.6   s7 sweep-model-limits                           - frozen inputs, pages and spans
+    NC-37.7   s7 resampling-platforms                         - Windows and macOS
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

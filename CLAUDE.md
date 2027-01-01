@@ -64,7 +64,7 @@ or headless tests hang until they time out.
 
 `./ci/gates.sh` runs all of it in one command, and CI runs that same script, so
 the checklist below and what gets enforced cannot drift apart.
-`./ci/gates.sh --static` is just the eleven checkers (seconds, needs only
+`./ci/gates.sh --static` is just the twelve checkers (seconds, needs only
 python3 and bash). The commands below are what the script does, kept here because
 knowing them matters when one of them fails.
 
@@ -80,6 +80,7 @@ python3 tools/check_root_resolution.py
 python3 tools/check_pref_groups.py
 python3 tools/check_realtime_labels.py
 python3 tools/check_live_ownership.py
+python3 tools/check_not_covered.py
 python3 tools/check_build_generator.py      # runs ci/build.sh in a fake checkout
 ctest --test-dir smaragd/build -j4 --output-on-failure   # scale -j to the machine
 ```
@@ -115,6 +116,14 @@ test: each settings key the product spells must match a row of
 user vault, or a machine fact, which stays in the INI), and the table in the
 shell CONTRACT's inv. 81 must equal that one. A new key is classified in both
 in the commit that adds it.
+
+`check_not_covered` (QBX-507, plan 61 M8) holds the playback CONTRACT's
+NOT COVERED register: every item of invs. 22-46 carries an `[NC-<inv>.<n>]`
+tag and one of exactly four labels - a sweep cell pinned passing, a cell
+pinned failing with its ticket, a `live_<name>.qxa` that gates it, or an
+anchored plan 61 §7 entry (`s7:<anchor>`; a `gate-owed-*` one names its
+ticket). It prints the count per label in every gate run, so §7's growth is
+visible.
 
 `check_build_generator` (QBX-150) is not a static checker: it runs
 `ci/build.sh` in a throwaway fake checkout with stub `cmake`/`uname`/`ninja`,
