@@ -2240,6 +2240,14 @@ Invariants:
     there. Sabotage (the pump ignoring the ticket): the qxa fails (1536 /
     1536 / 512 frames) and the four cells fail (P2=874 and 413, the held
     check), each on its own.
+    NOT READY IN TIME, FORCED (QBX-544): `playback_test`'s QBX-544 block,
+    stepped, gates (3) the old queue dry - held, silent exactly past its end,
+    counted starved, gapless from the jump; (4) never adopted - given up by
+    the first wake after `kSeekAdoptMaxMs` and none before, gapless at the
+    real clock; (5) a second seek first - the first ticket's adoption
+    switches nothing, gapless from the second; and QBX-530 across a seek
+    run - the old run's unplayed frames counted exactly, not served again.
+    One sabotage arm each fails its case (plan 61 §3.7).
 
 35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
     THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO

@@ -1217,6 +1217,31 @@ frames the RT sat silent in front of queued future entries counted in P2;
 sabotage: the handshake disabled fails both. Recorded in playback inv. 34
 (5) as amended (no new invariant number).
 
+*(QBX-544, 2027-01-01.)* **Cases 3 - 5 and the replay, forced.**
+`playback_test`'s QBX-544 block (`playback_test --qbx544` alone) steps the
+pump, the ring and the RT's stream pull as L1a T2s does, with a stream
+input whose frames are a function of position, and forces each case:
+(3) the RT plays on the old timeline three blocks past the old queue's
+end: held (3 pulls), silent for exactly those 3072 frames, counted
+starved, then gapless from T with the seek run's entries kept; (4) the RT
+never adopts: no wake before `kSeekAdoptMaxMs` gives up, the first wake
+after it does (`seekRunsAbandoned` 1), gapless at the real clock from that
+callback, the seek run's material never played; (5) a second seek first,
+the first ticket adopted on the way: nothing switches (the old run current,
+the second run still armed) until the second is adopted, then gapless from
+its target; (5b) the second adopted alone, likewise; (R) QBX-530 across a
+seek run: the old run's unplayed frames (1024, one block of the lead) are
+counted exactly in `seekRunUnplayed` and not served again (no restart
+replay, the input never rewound). Sabotage, one arm each: the hold
+removed from `mixStream()` fails (3) (and (5), (5b), whose RT also meets
+the armed run first); the 200 ms give-up removed fails (4); `adoptSeek()`
+adopting any ticket fails (5); the count dropped at the settle fails (R)'s
+count; a replay at the adoption fails (R)'s "not served again". Measured,
+not stated above and so not gated: at case 4's give-up the reposition is a
+plain restart, so QBX-530 serves the dropped seek run's input again
+(2048 frames, one rewind); and in case 5 the first seek run's dropped
+entries are counted in `seekRunUnplayed` at the second's adoption (2048).
+
 ---
 
 ## 4. Invariants (new)
