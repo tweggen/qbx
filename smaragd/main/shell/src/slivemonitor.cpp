@@ -2514,8 +2514,17 @@ void SLiveMonitor::transportChanged()
     reconcileOutputDevice_( false );
 }
 
-void SLiveMonitor::seeked()
+void SLiveMonitor::seeked( offset_t target, std::uint64_t ticket )
 {
+    // QBX-538 (plan 61 §3.7): the pump's request names the seek's target and
+    // ticket, so the seek run it pre-renders is adopted by the callback that
+    // makes this jump; without a ticket it is the plain reposition.
+    auto requestSeekReposition = [&] {
+        if( ticket != 0 && target >= 0 && app_ && app_->isPlaying() )
+            pump_->requestSeekTo( target, ticket );
+        else
+            pump_->requestReposition();
+    };
     const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     // QBX-481 (shell inv. 97 item 3 (k) as amended; playback inv. 31): A SEEK
     // WHILE THE TAIL IS STILL PRE-RENDERED RESTARTS IT. The worker still holds
@@ -2544,7 +2553,7 @@ void SLiveMonitor::seeked()
             ++tailSeekHolds_;
         }
         publishWithTail_();
-        pump_->requestReposition();
+        requestSeekReposition();
         requestLiveChase();
         return;
     }
@@ -2557,7 +2566,7 @@ void SLiveMonitor::seeked()
     // A seek changes the position the pump must render at, and while STOPPED it
     // also changes the anchor and the automation hold -- both live in the plan.
     if( !current_.empty() ) publishPlan( current_, rootEpoch(), 0, armWindowFlux_() );
-    pump_->requestReposition();
+    requestSeekReposition();
     requestLiveChase();
 }
 

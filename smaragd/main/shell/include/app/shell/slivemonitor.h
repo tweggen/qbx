@@ -156,7 +156,11 @@ public:
      * BEFORE the frozen lane starts is what makes the Auto hand-over clean.
      */
     void transportAboutToChange( bool playing );
-    void seeked();
+    // QBX-538 (playback inv. 34 (5), plan 61 §3.7): `target` and `ticket`
+    // are the seek's (twSpeaker::requestSeek()'s ticket; 0 = none, stopped):
+    // while playing the pump is asked to seek THERE (requestSeekTo()), so it
+    // pre-renders the seek run the RT adopts when it jumps.
+    void seeked( offset_t target = -1, std::uint64_t ticket = 0 );
     /// QBX-485 (playback inv. 34, shell inv. 97 item 3 (k) as amended): a
     /// locate while playing is ABOUT to be requested - called before the
     /// engine is told, so the RT cannot jump first. A disarm tail still

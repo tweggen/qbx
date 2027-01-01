@@ -296,6 +296,16 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         if( e.startPos < 0 || e.frames == 0 || !e.data ) {
             ring.pop(); reader.rewind(); continue;
         }
+        if( e.runId != ring.currentRun() && e.runId != 0 && e.runId == ring.armedSeekRun() ) {
+            // QBX-538 (plan 61 §3.7): A SEEK RUN NOT ADOPTED YET - the old
+            // run's queue ran dry before the RT made the jump it is for.
+            // Hold it: silence for the rest of the block, the entry kept.
+            ++stats.starved;
+            stats.framesSilent  += (std::uint32_t)( frames - done );
+            stats.framesStarved += (std::uint32_t)( frames - done );
+            ++stats.seekHeld;
+            break;
+        }
         if( e.runId != ring.currentRun() ) {
             // AN ABANDONED RUN. The pump repositioned; this entry describes a
             // timeline that no longer exists and the RT will never ask for it.
@@ -538,6 +548,9 @@ void twLiveMixRing::reset( std::uint32_t channels, std::uint32_t framesPerEntry,
     head_.store( 0, std::memory_order_relaxed );
     tail_.store( 0, std::memory_order_relaxed );
     run_.store( 0, std::memory_order_relaxed );
+    stampRun_ = 0;                                       // QBX-538
+    seekState_.store( 0, std::memory_order_relaxed );
+    seekRun_.store( 0, std::memory_order_relaxed );
     claim_.store( 0, std::memory_order_relaxed );       // QBX-530
     runStart_.store( 0, std::memory_order_relaxed );
     counted_ = 0;
@@ -681,7 +694,7 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
     const std::size_t idx = (std::size_t)( h % cap_ );
     Slot &s          = slots_[idx];
-    s.runId          = run_.load( std::memory_order_relaxed );
+    s.runId          = stampRun_;   // QBX-538: the current run, or an armed seek run
     s.startPos       = startPos;
     s.frames         = std::min( frames, frames_ );
     s.flipEpoch      = flipEpoch;
@@ -755,6 +768,8 @@ inline std::uint64_t claimWord( std::uint64_t run, std::uint32_t claimed )
 
 std::uint64_t twLiveMixRing::setRunCounting( std::uint64_t runId, std::uint64_t &firstUnplayed )
 {
+    disarmSeekRun_();   // QBX-538: an armed seek run is abandoned with the old run
+    stampRun_ = runId;
     run_.store( runId, std::memory_order_seq_cst );
     // One read-modify-write: from here the consumer's claims are refused for
     // every older entry, and `claimed` is exactly what it claimed before.
@@ -777,6 +792,94 @@ std::uint64_t twLiveMixRing::setRunCounting( std::uint64_t runId, std::uint64_t 
             frames += slots_[(std::size_t)( i % cap_ )].frames;
     counted_      = h;
     firstUnplayed = from;
+    return frames;
+}
+
+// ---- QBX-538 (plan 61 §3.7): the seek run ---------------------------------
+
+void twLiveMixRing::disarmSeekRun_()
+{
+    int st = 1;
+    if( seekState_.compare_exchange_strong( st, 0, std::memory_order_seq_cst ) ) {
+        stampRun_ = run_.load( std::memory_order_relaxed );
+        return;
+    }
+    // Being adopted by the consumer right now: a few stores on the RT thread.
+    while( st == 2 ) st = seekState_.load( std::memory_order_seq_cst );
+    if( st == 3 ) (void)settleSeekRun();
+}
+
+void twLiveMixRing::beginSeekRun( std::uint64_t runId, std::uint64_t ticket )
+{
+    disarmSeekRun_();
+    const std::uint64_t h = head_.load( std::memory_order_relaxed );
+    seekRun_.store( runId, std::memory_order_relaxed );
+    seekTicket_.store( ticket, std::memory_order_relaxed );
+    seekStartIdx_ = h;
+    stampRun_     = runId;
+    runStart_.store( h, std::memory_order_release );   // the depth counts the seek run
+    seekState_.store( 1, std::memory_order_seq_cst );
+}
+
+void twLiveMixRing::adoptSeek( std::uint64_t ticket, std::uint64_t clockSeq )
+{
+    int st = 1;
+    if( seekTicket_.load( std::memory_order_relaxed ) == ticket &&
+        seekState_.load( std::memory_order_seq_cst ) == 1 &&
+        seekState_.compare_exchange_strong( st, 2, std::memory_order_seq_cst ) ) {
+        // Re-read under state 2: the producer writes the fields only in 0 or 3.
+        if( seekTicket_.load( std::memory_order_relaxed ) == ticket ) {
+            const std::uint64_t r = seekRun_.load( std::memory_order_relaxed );
+            run_.store( r, std::memory_order_seq_cst );
+            std::uint64_t c = claim_.load( std::memory_order_seq_cst );
+            while( !claim_.compare_exchange_weak( c, ( ( r & 0xffffffffull ) << 32 ) | ( c & 0xffffffffull ),
+                                                  std::memory_order_seq_cst ) ) {}
+            seekClaimedAtAdopt_.store( c, std::memory_order_relaxed );
+            seekClockSeq_.store( clockSeq, std::memory_order_relaxed );
+            seekState_.store( 3, std::memory_order_seq_cst );
+        } else {
+            seekState_.store( 1, std::memory_order_seq_cst );
+        }
+    }
+    lastAdoptedTicket_.store( ticket, std::memory_order_release );
+}
+
+std::uint64_t twLiveMixRing::armedSeekRun() const
+{
+    const int st = seekState_.load( std::memory_order_seq_cst );
+    return ( st == 1 || st == 2 ) ? seekRun_.load( std::memory_order_relaxed ) : 0;
+}
+
+bool twLiveMixRing::seekArmed() const
+{
+    return seekState_.load( std::memory_order_seq_cst ) != 0;
+}
+
+bool twLiveMixRing::seekAdopted( std::uint64_t &clockSeq ) const
+{
+    if( seekState_.load( std::memory_order_seq_cst ) != 3 ) return false;
+    clockSeq = seekClockSeq_.load( std::memory_order_relaxed );
+    return true;
+}
+
+std::uint64_t twLiveMixRing::settleSeekRun()
+{
+    if( seekState_.load( std::memory_order_seq_cst ) != 3 ) return 0;
+    // QBX-530's count, over the OLD run's entries [claimed, seek run start).
+    const std::uint64_t h  = seekStartIdx_;
+    const std::uint32_t lo = (std::uint32_t)seekClaimedAtAdopt_.load( std::memory_order_relaxed );
+    std::uint64_t claimed = ( h & ~0xffffffffull ) | lo;
+    if( claimed > h ) claimed -= 0x100000000ull;
+    std::uint64_t from = std::max( claimed, counted_ );
+    const std::uint64_t now = head_.load( std::memory_order_relaxed );
+    const std::uint64_t floorIdx = now > cap_ ? now - cap_ : 0;
+    if( from < floorIdx ) from = floorIdx;
+    std::uint64_t frames = 0;
+    if( depth_ != 0 )
+        for( std::uint64_t i = from; i < h; ++i )
+            frames += slots_[(std::size_t)( i % cap_ )].frames;
+    if( counted_ < h ) counted_ = h;
+    seekState_.store( 0, std::memory_order_seq_cst );
     return frames;
 }
 

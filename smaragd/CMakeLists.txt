@@ -1388,6 +1388,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # inside the pre-render restarts the tail there; a pull
                   # across pages of two epochs is gated span by span.
                   live_handback_seek_restart
+                  # QBX-538 (playback inv. 34 (5)): a seek back by less than
+                  # the lead plus a block inside a tail.
+                  live_handback_short_seek_back
                   # QBX-487 (playback inv. 34 as amended): a wrap after the
                   # claim, seen coming, leaves the departing track no gap.
                   live_handback_wrap_claim

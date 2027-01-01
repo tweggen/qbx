@@ -131,6 +131,23 @@ public:
     // requestReposition() pending as well) it is a plain requestReposition().
     void requestPlanReposition()
     { planRepositionReq_.store( true, std::memory_order_release ); }
+    // QBX-538 (plan 61 §3.7): A SEEK TO `at`, NUMBERED `ticket` (twSpeaker::
+    // requestSeek()'s), while playing. The next wake is a seek at `at`
+    // whatever the clock reads: it pre-renders a SEEK RUN there
+    // (twLiveMixRing::beginSeekRun()), pacing on a virtual clock at `at`
+    // until the RT has adopted the ticket, so the old queue plays until the
+    // jump and the new one from it. Implies requestReposition(). Main thread.
+    void requestSeekTo( offset_t at, std::uint64_t ticket );
+    // THE SEEK RUN'S ACCOUNT: armed, adopted by the RT, too late (the RT had
+    // jumped before the pump saw the request: repositioned at the clock),
+    // abandoned (not adopted within kSeekAdoptMaxMs), and the old run's
+    // frames the adoption abandoned unplayed.
+    std::uint64_t seekRuns()          const { return seekRuns_.load( std::memory_order_relaxed ); }
+    std::uint64_t seekRunsAdopted()   const { return seekRunsAdopted_.load( std::memory_order_relaxed ); }
+    std::uint64_t seekRunsLate()      const { return seekRunsLate_.load( std::memory_order_relaxed ); }
+    std::uint64_t seekRunsAbandoned() const { return seekRunsAbandoned_.load( std::memory_order_relaxed ); }
+    std::uint64_t seekRunUnplayed()   const { return seekRunUnplayed_.load( std::memory_order_relaxed ); }
+    static constexpr int kSeekAdoptMaxMs = 200;
     bool running() const { return running_.load( std::memory_order_acquire ); }
 
     // ONE block, on the CALLING thread. Marks the caller as a live thread (so
@@ -838,6 +855,32 @@ private:
 
     offset_t      nextPos_   = 0;
     bool          havePos_   = false;
+    // QBX-538 (plan 61 §3.7): the seek run. The request (main thread, under
+    // its sequence word) and, pump only, the ticket last seen, the seek run
+    // armed and not adopted yet (paced on the virtual clock at its target),
+    // and after the adoption the clock publication from which the real clock
+    // is read again (0: now).
+    std::atomic<std::uint64_t> seekReqSeq_{ 0 };
+    std::atomic<std::int64_t>  seekReqAt_{ 0 };
+    std::atomic<std::uint64_t> seekReqTicket_{ 0 };
+    std::uint64_t seekSeenTicket_    = 0;
+    bool          seekPending_       = false;
+    offset_t      seekPendingAt_     = 0;
+    std::uint64_t seekPendingTicket_ = 0;
+    std::int64_t  seekArmedNs_       = 0;
+    std::uint64_t seekAdoptSeq_      = 0;
+    // The seek's reposition, owed from the wake that read its ticket until a
+    // wake makes it (one that returns early - a torn clock - keeps it), and
+    // the seek run armed in that wake already, before any render (the RT
+    // may adopt it while this wake renders), so applyReposition() starts
+    // none of its own for it.
+    bool          seekRepositionOwed_ = false;
+    bool          seekRunFresh_       = false;
+    std::atomic<std::uint64_t> seekRuns_{ 0 }, seekRunsAdopted_{ 0 }, seekRunsLate_{ 0 },
+                               seekRunsAbandoned_{ 0 }, seekRunUnplayed_{ 0 };
+    // The clock as the pump reads it: the engine's, or while a seek run is
+    // pending its target (QBX-538).
+    twEnginePosition readClock_() const;
     bool          wasPlaying_ = false;
     std::uint64_t blockIndex_ = 0;     // blocks since the last reposition
     std::uint64_t lastSeq_    = 0;

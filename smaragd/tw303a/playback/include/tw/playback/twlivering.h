@@ -197,6 +197,7 @@ struct twLiveStreamStats {
     std::uint32_t gated        = 0;  // entries the epoch gate refused
     std::uint32_t summed       = 0;  // entries (or parts of them) summed
     std::uint32_t starved      = 0;  // the ring ran empty inside the range
+    std::uint32_t seekHeld     = 0;  // QBX-538: pulls that held an armed seek run
     std::uint32_t split        = 0;  // QBX-438: refused spans whose STEADY layer was summed
     // QBX-455: whole (non-split) spans that began on a fade the FLUX layer
     // left unfinished or fading out (see twLiveMixState::fluxScope).
@@ -477,6 +478,33 @@ public:
     // drop the RT has moved past. False when its run is no longer current
     // (an abandoned entry: drop it, it was counted).
     bool claimHead( std::uint64_t entryRun );
+
+    // --- QBX-538 (plan 61 §3.7): THE SEEK RUN -------------------------------
+    // Producer: start run `runId` for the seek numbered `ticket` WITHOUT
+    // moving the consumer's current run: entries committed from here carry
+    // `runId` (and the depth counts only them), while the old run's queue
+    // goes on playing until the RT adopts the seek. A seek run already armed
+    // is replaced (its entries are then abandoned); one already adopted is
+    // settled first. setRunCounting() disarms it the same way.
+    void beginSeekRun( std::uint64_t runId, std::uint64_t ticket );
+    // Consumer (the RT, after the callback that made the jump numbered
+    // `ticket`): the armed seek run of that ticket becomes the current run
+    // (the claim word moves with it). `clockSeq` is the clock publication
+    // from which the clock describes the new timeline. Records the ticket
+    // whether or not a run was armed for it.
+    void adoptSeek( std::uint64_t ticket, std::uint64_t clockSeq );
+    // Consumer: the armed, not yet adopted seek run (0 = none). Its entries
+    // are HELD (silence, kept) if the RT reaches them first.
+    std::uint64_t armedSeekRun() const;
+    // Producer: the armed seek run was adopted; `clockSeq` as adoptSeek()
+    // was given it. settleSeekRun() then counts the old run's frames the RT
+    // never claimed (QBX-530's count; returns them) and clears the state.
+    bool seekAdopted( std::uint64_t &clockSeq ) const;
+    std::uint64_t settleSeekRun();
+    bool seekArmed() const;   // producer: armed or adopted, not yet settled
+    // The newest ticket the consumer has adopted (0 = none).
+    std::uint64_t lastAdoptedTicket() const
+    { return lastAdoptedTicket_.load( std::memory_order_acquire ); }
     // Frames the RT starved (the ring ran empty), cumulative (QBX-530).
     std::uint64_t starvedFrames() const
     { return starvedFrames_.load( std::memory_order_acquire ); }
@@ -560,6 +588,18 @@ public:
 private:
 
     std::atomic<std::uint64_t> run_{ 0 };    // producer's current run
+    // QBX-538: the run commit() stamps (run_, or an armed seek run) - producer
+    // only - and the seek run's state: 0 none, 1 armed, 2 being adopted (the
+    // consumer), 3 adopted (the producer settles it).
+    std::uint64_t              stampRun_ = 0;
+    std::atomic<int>           seekState_{ 0 };
+    std::atomic<std::uint64_t> seekRun_{ 0 };
+    std::atomic<std::uint64_t> seekTicket_{ 0 };
+    std::uint64_t              seekStartIdx_ = 0;             // producer
+    std::atomic<std::uint64_t> seekClaimedAtAdopt_{ 0 };
+    std::atomic<std::uint64_t> seekClockSeq_{ 0 };
+    std::atomic<std::uint64_t> lastAdoptedTicket_{ 0 };
+    void disarmSeekRun_();
     std::atomic<std::uint64_t> head_{ 0 };   // entries written (producer)
     std::atomic<std::uint64_t> tail_{ 0 };   // entries read (consumer)
     // QBX-530: (run & 0xffffffff) << 32 | (claimed entries & 0xffffffff).

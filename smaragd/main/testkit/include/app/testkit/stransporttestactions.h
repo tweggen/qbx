@@ -70,13 +70,18 @@ public:
     explicit SSetLocatorAction(qulonglong position) : position_(position) {}
 
     QString name() const override { return QStringLiteral("set-locator"); }
-    QStringList knownAttributes() const override { return {QStringLiteral("position")}; }
+    QStringList knownAttributes() const override {
+        return {QStringLiteral("position"), QStringLiteral("back")};
+    }
     SApplyResult apply(SProject *project) override;
     void writeXml(QDomElement &elem) const override;
     bool readXml(const QDomElement &elem, int version) override;
 
 private:
     qulonglong position_ = 0;
+    // QBX-538: >= 0 = seek to the engine clock's next frame less this many
+    // frames (while playing), instead of `position`.
+    qlonglong  back_     = -1;
 };
 
 class SAssertLocatorAction : public SAction {

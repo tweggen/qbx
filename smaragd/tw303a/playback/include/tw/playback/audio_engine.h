@@ -128,8 +128,24 @@ public:
      * page frozen from the new position.
      *
      * \param offsetSamples  Absolute position in samples
+     * \param ticket         QBX-538 (plan 61 §3.7): the seek's number
+     *                       (twSpeaker's), recorded when the RT adopts it;
+     *                       0 = untracked.
      */
-    void requestSeek(uint64_t offsetSamples);
+    void requestSeek(uint64_t offsetSamples, uint64_t ticket = 0);
+
+    /**
+     * QBX-538 (plan 61 §3.7): RT PULL THREAD ONLY. True once after the
+     * pullBlock() that adopted a requestSeek(), with that seek's ticket (0 =
+     * untracked, or torn by a second request landing inside the adoption).
+     */
+    bool takeAdoptedSeek(uint64_t &ticket)
+    {
+        if (!seekAdoptedInPull_) return false;
+        seekAdoptedInPull_ = false;
+        ticket = adoptedSeekTicket_;
+        return true;
+    }
 
     /**
      * Get the current playback position.
@@ -749,6 +765,12 @@ private:
     // seekTarget_ carries the absolute position.
     std::atomic<bool> seekPending_{false};
     std::atomic<uint64_t> seekTarget_{0};
+    // QBX-538: the pending seek's ticket (posted with the target), and the
+    // adopted one (RT pull thread only; see takeAdoptedSeek()).
+    std::atomic<uint64_t> seekTicket_{0};
+    std::atomic<uint64_t> seekSeq_{0};   // even: the pair is stable
+    uint64_t adoptedSeekTicket_ = 0;
+    bool     seekAdoptedInPull_ = false;
 
     // Helper: manage frozen page transitions and state continuity (read-only on
     // audio thread). Both the page choice AND the read cursor (pageFrameOffset_,

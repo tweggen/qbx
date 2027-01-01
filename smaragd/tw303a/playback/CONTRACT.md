@@ -1981,7 +1981,8 @@ Invariants:
     back and re-posts it to the worker. A Pending tail at a seek is handed
     off there and rendered the same way. THE SEEK'S OWN REQUEST
     (`seeked()`'s `requestReposition()`, which reaches the pump before the RT
-    has moved: keepsTimeline) KEEPS THE QUEUED RUN while a tail is in flight
+    has moved: keepsTimeline; SINCE QBX-538 only an UNTICKETED one - a
+    ticketed seek's request is a seek run, (e)) KEEPS THE QUEUED RUN while a tail is in flight
     (`tailKeptRequests()`): starting over at an unmoved clock dropped the
     blocks the pump had rendered of the departing members before their
     hand-off, which only a chase with no lead left could re-render (measured:
@@ -2155,11 +2156,10 @@ Invariants:
     (a caller that moves the engine without `setGlobalLocatorPos()`) after
     the claim is a pump-side ask, as a wrap; the product has no such caller
     [NC-34.5]. (4) The order inside the take-back (ownership last) is the
-    arm's; no gate sabotages it [NC-34.6]. (5) A seek BACK by less than the
-    pump's lead plus a block, while a tail is in flight, is not seen by the
-    clock and, its request now keeping the queued run, is not repositioned:
-    every live track is silent until the clock reaches the queued entries
-    (at most the lead plus a block, ~3 blocks) [NC-34.7]. (6) Two guards are
+    arm's; no gate sabotages it [NC-34.6]. (5) CORRECTED BY QBX-538 ((e)
+    below): a seek BACK by less than the pump's lead plus a block was not
+    repositioned, with or without a tail in flight, and every live track was
+    silent for the seek's length. (6) Two guards are
     defensive and no arm catches them now that the seek's own request keeps
     the queued run: the jump after that request is never excused as a
     catch-up (`tailSeekExpected_`), and the restart does not render on past
@@ -2169,6 +2169,68 @@ Invariants:
     under load (the stale page is served in about 3 runs of 8 under 10
     spinners, so a sabotaged arm fails in about 1 of 8) [NC-34.9]. Windows
     and macOS [NC-34.10].
+    (e) THE SEEK RUN (QBX-538; the author's decision, plan 61 §3.7). WHAT WAS
+    WRONG, measured on main bcd8bb10 (`live_handback_short_seek_back`, 3 of 3
+    runs): a seek back by d under the lead plus a block left EVERY live track
+    silent for exactly d frames (512 -> 512, 1536 -> 1536), with or without
+    a tail in flight; 2560 was gapless. The pump saw a seek only through the
+    clock, and the RT stamps the clock at the target plus one callback (the
+    callback that adopts the seek plays the live lane at the old position:
+    `blockStart` is read before the pull), so a move back by at most one
+    callback never reads as one, and one under the lead plus a block fails
+    the distance test. THE TICKET: `twSpeaker::requestSeek()` numbers every
+    seek (monotone, never 0) and `AudioEngine::requestSeek(T, ticket)` posts
+    the pair under a sequence word; the pull that adopts it records the
+    ticket (`takeAdoptedSeek()`; a pair torn by a second request reads 0,
+    untracked). `SApplication::setGlobalLocatorPos()` hands (T, ticket) to
+    `SLiveMonitor::seeked()`, which asks `LiveGraphPump::requestSeekTo(T,
+    ticket)` while playing (a plain `requestReposition()` otherwise). THE
+    SEEK RUN: the wake that reads a new ticket is a seek at T whatever the
+    clock reads - a reposition there, neither the queue nor the timeline
+    kept (so a tail in flight is restarted at T on the pump, as in (a)) - and
+    its run is a seek run (`twLiveMixRing::beginSeekRun()`): the entries
+    carry the new run, the consumer's current run does not move, so the old
+    queue plays on until the jump. Until the RT has adopted the ticket, and
+    until the clock has published the new timeline, the pump reads its clock
+    as the target (`readClock_()`: the pace, lateness, a move back, a tail
+    restart's reach and a chase's account all read T). Any other reposition
+    that drops the queue meanwhile starts another seek run for the same
+    ticket. The seek run is armed at the top of the wake that read the
+    ticket, before its work (a tail restart, a chase at T) - armed after it,
+    2 of 4 seeks in `live_handback_seek_restart` missed the jump - and a tail
+    restarted at the target renders three blocks past it (by the real clock
+    if the RT adopted meanwhile). THE ADOPTION: after the callback in which the engine adopted the
+    ticket - its live mix and its clock stamp done - twSpeaker calls
+    `twLiveMixRing::adoptSeek(ticket, clockSeq)`: the armed run of that
+    ticket becomes the current run (the claim word moves with it), so from
+    the next callback the old run is abandoned and the seek run plays. A
+    seek run's entry the RT reaches before the adoption is HELD (silence,
+    kept; `twLiveStreamStats::seekHeld`). The pump, seeing the adoption,
+    settles the old run's unplayed frames (QBX-530's count, not served
+    again) and reads the real clock from the publication `clockSeq` names.
+    NOT READY IN TIME (pump class, O9/O10, counted): the RT adopted before
+    the pump saw the request, or before the seek run was armed - a
+    reposition at the REAL clock, whatever the distance (`seekRunsLate`);
+    the run armed but not rendered far enough (a heavy chase at T) - the RT
+    starves until it lands and the usual catch-up follows; the old queue
+    dry before the jump - held silence; never adopted within
+    `kSeekAdoptMaxMs` (200) - dropped, a reposition at the real clock
+    (`seekRunsAbandoned`); a second seek first - a new seek run for the newer
+    ticket. An unticketed request (a re-root's seek, a caller that moves the
+    engine without `setGlobalLocatorPos()`) keeps (a)'s rules, the seek's own
+    request keeping the queued run while a tail is in flight. Counters:
+    `LiveGraphPump::seekRuns() seekRunsAdopted() seekRunsLate()
+    seekRunsAbandoned() seekRunUnplayed()`. Gates: `live_handback_short_seek_back`
+    (R) both tracks armed, back 1536; (S) a tail in flight, back 1536; (T)
+    back 512; (U) back 2560: no silent run over 8 frames on either track's
+    channel over capture 140000 - 170000 (main: 1536, 1536, 512 frames at
+    145408); the sweep's `seekback` cells (pump.steady, departing.posted /
+    inblock / complete: back 437 in the product's order), pinned passing
+    with a gap in front of queued future entries counted in P2 (main: 437
+    frames in each departing cell), and held: the RT never meets the future
+    there. Sabotage (the pump ignoring the ticket): the qxa fails (1536 /
+    1536 / 512 frames) and the four cells fail (P2=874 and 413, the held
+    check), each on its own.
 
 35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
     THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO
@@ -3030,7 +3092,6 @@ per label, so the growth of §7 is visible.
     NC-34.4   s7 seeks-wraps                                  - the restart's pre-roll charged to the live thread at a seek
     NC-34.5   s7 unannounced-seek-caller                      - a seek the monitor is not told of first
     NC-34.6   s7 gate-owed-takeback                           - the order inside the take-back
-    NC-34.7   s7 gate-owed-short-seek-back                    - a seek back by less than the lead plus a block
     NC-34.8   s7 gate-owed-takeback                           - the two defensive guards at a seek
     NC-34.9   qxa live_handback_seek_restart                  - the arm window and wholeTag, (W) under load
     NC-34.10  s7 resampling-platforms                         - Windows and macOS

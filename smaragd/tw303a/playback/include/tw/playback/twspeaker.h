@@ -316,7 +316,10 @@ public:
     // the live AudioEngine (RT-safe, adopted on the next pull); a no-op when not
     // playing — playback start does its own seek from the locator. Safe to call
     // from the UI thread at any time.
-    void requestSeek( offset_t frame );
+    // QBX-538 (plan 61 §3.7): returns the seek's TICKET (monotone, never 0;
+    // 0 = no engine, nothing posted), which the engine records when the RT
+    // adopts the seek and the live ring's seek run is adopted under.
+    std::uint64_t requestSeek( offset_t frame );
 
     // PROPOSAL 60 M8 (D12): the graph's path latency was just re-published
     // while the transport may be running. Re-reads the path of the root the
@@ -677,6 +680,7 @@ public:
     { return bufferFramesProject_.load( std::memory_order_relaxed ); }
 
 private:
+    void adoptLiveSeek_( audio::AudioEngine *engine, bool liveOn, bool stamped );   // QBX-538
     // The ONE render callback, for both lanes. A member rather than a lambda so
     // it can be registered once, at device open, and keep working across a
     // frozen-lane start/stop underneath it.
@@ -716,6 +720,7 @@ private:
     std::atomic<LiveLaneState> liveLane_{ LiveLaneState::OFF };
 
     twLiveMixRing  liveRing_;
+    std::atomic<std::uint64_t> seekTickets_{ 0 };   // QBX-538, main thread
     // The RT's place in the ring's stream. It MUST live across callbacks: a
     // 480-frame callback leaves the cursor 480 frames into a 1024-frame entry
     // and the next one has to resume there (review fix 1).
