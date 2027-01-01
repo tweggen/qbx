@@ -3851,6 +3851,14 @@ QString SLiveMonitor::describe() const
              .arg( (qulonglong)( pump_ ? pump_->seeksDeferredForTest() : 0 ) )
              .arg( (qulonglong)( pump_ ? pump_->restartReplaysSinceSeek() : 0 ) )
              .arg( (qulonglong)( pump_ ? pump_->restartUnplayedSinceSeek() : 0 ) );
+    // APPENDED (QBX-542, plan 61 O8, playback inv. 22): the pump's adoption
+    // WAITS - plans that dropped a tail whose worker was still inside a
+    // block, so the pump waited for that block to end - and those whose
+    // wait ran out with the worker still in it. 0 and 0 is the rule: this
+    // monitor never publishes such a plan before the worker is done.
+    s += QStringLiteral( " tailAdoptWaits=%1 tailAdoptWaitExpiries=%2" )
+             .arg( (qulonglong)( pump_ ? pump_->tailAdoptWaits() : 0 ) )
+             .arg( (qulonglong)( pump_ ? pump_->tailAdoptWaitExpiries() : 0 ) );
     return s;
 }
 

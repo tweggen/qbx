@@ -309,6 +309,13 @@ public:
     // one was pending or running, or a run-out before its end.
     std::uint64_t tailHandoffs()      const { return tailHandoffs_.load( std::memory_order_relaxed ); }
     std::uint64_t tailCancels()       const { return tailCancels_.load( std::memory_order_relaxed ); }
+    // QBX-542 (plan 61 O8): adoptions of a plan that dropped a tail whose
+    // worker was still inside a block - the pump WAITED for that block
+    // (twLiveTail::pumpAwaitBlockEnd()) - and those whose wait ran out with
+    // the worker still in it (the adoption went on). Both 0 in the product:
+    // the monitor never publishes such a plan before the worker is done.
+    std::uint64_t tailAdoptWaits()    const { return tailAdoptWaits_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailAdoptWaitExpiries() const { return tailAdoptWaitExpiries_.load( std::memory_order_relaxed ); }
     // Blocks the tail worker rendered (every tail of this pump).
     std::uint64_t tailWorkerBlocks()  const { return tailWorker_.blocksRendered(); }
     // QBX-481 (playback inv. 31): tails RESTARTED at a seek or a loop wrap
@@ -990,6 +997,8 @@ private:
     std::atomic<std::uint64_t> tornReads_{ 0 };
     std::atomic<std::uint64_t> tailHandoffs_{ 0 };   // QBX-454
     std::atomic<std::uint64_t> tailCancels_{ 0 };    // QBX-454
+    std::atomic<std::uint64_t> tailAdoptWaits_{ 0 };        // QBX-542
+    std::atomic<std::uint64_t> tailAdoptWaitExpiries_{ 0 };
     std::atomic<std::uint64_t> tailRestarts_{ 0 };   // QBX-481
     std::atomic<std::uint64_t> tailRestartFadeIns_{ 0 };
     std::atomic<std::uint64_t> tailPumpRestarts_{ 0 };     // QBX-485

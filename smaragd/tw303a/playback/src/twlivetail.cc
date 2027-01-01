@@ -560,6 +560,26 @@ bool twLiveTail::pumpTake( int timeoutUs )
     return true;
 }
 
+twLiveTail::AdoptWait twLiveTail::pumpAwaitBlockEnd( std::atomic<std::uint64_t> &waits )
+{
+    if( !busy_.load( std::memory_order_seq_cst ) ) return AdoptWait::Idle;
+    waits.fetch_add( 1, std::memory_order_seq_cst );
+    // QBX-498's seam: a counted wait (the sweep's park releases the worker
+    // on it). No forced timeout here: going on while the worker renders is
+    // the backstop failing, not a path a cell should be made to take.
+    g_blockedWaits.fetch_add( 1, std::memory_order_seq_cst );
+    const bool unbounded = g_unboundedWaits.load( std::memory_order_relaxed );
+    const auto until     = waitDeadline( std::chrono::microseconds( 0 ) );
+    for( int spin = 0; busy_.load( std::memory_order_seq_cst ); ++spin ) {
+        if( unbounded ? std::chrono::steady_clock::now() >= until : spin >= kAdoptWaitSpins ) {
+            noteWaitExpired();
+            return AdoptWait::Expired;
+        }
+        std::this_thread::yield();
+    }
+    return AdoptWait::Ended;
+}
+
 bool twLiveTail::waitIdle( int timeoutMs ) const
 {
     auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds( timeoutMs );

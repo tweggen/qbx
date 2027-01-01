@@ -1500,9 +1500,13 @@ instead) - §3.7's case 2, accepted (QBX-543), gated for a cheap chase by
   `SLiveMonitor::aboutToSeek()` first; a caller added later that moves the
   engine without it would, after the claim, be a pump-side ask as a wrap is
   (playback inv. 34 (3)).
-- **The adoption's spin on the tail's busy flag: gate owed, QBX-542.**
-  (`s7:gate-owed-adoption-spin`) The pump's adoption spins on the tail's busy
-  flag, an uncounted pump wait beside QBX-496's main-thread holders (playback
+- **The adoption's wait on the tail's worker: gated by a unit case only.**
+  (`s7:adoption-wait-unit-only`) A plan that drops a tail whose worker is
+  still inside a block waits, on the pump, for that block to end (the
+  backstop; the monitor never publishes such a plan first). Since QBX-542 it
+  is a counted pump wait (O8: `tailAdoptWaits()`, `tailAdoptWaitExpiries()`,
+  playback inv. 22), gated by `playback_test` "QBX-542" with the worker
+  parked inside its block; no sweep cell and no qxa reaches it (playback
   inv. 37).
 
 ---
