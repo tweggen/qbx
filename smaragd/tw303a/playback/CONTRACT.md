@@ -703,7 +703,9 @@ Invariants:
     `restartReplays/restartUnplayed/restartReplayed/restartStarved` and the
     bridge's `inRewinds/inReplayed/inShort/inMargin`; gated by playback_test
     (QBX-530 and the amended QBX-519 block), record_bridge_test (h) and
-    live_rederive_audio section A. A partly played entry counts as played:
+    live_rederive_audio section A. NOT AT A SEEK (QBX-545, inv. 34 (e)): a
+    ticketed seek's reposition at the real clock counts what it drops with
+    the seek and replays nothing. A partly played entry counts as played:
     the rest of it, dropped at a restart, is not given back (an entry
     longer than the RT's callback only).
     AMENDED BY QBX-214 — A SMALL FALL-BEHIND IS A CATCH-UP. While playing, with
@@ -2248,6 +2250,29 @@ Invariants:
     switches nothing, gapless from the second; and QBX-530 across a seek
     run - the old run's unplayed frames counted exactly, not served again.
     One sabotage arm each fails its case (plan 61 §3.7).
+    A SEEK GIVES NO INPUT BACK (QBX-545; the author's decision, a replay
+    across a seek is a defect). The reposition a ticketed seek makes at
+    the REAL clock - the RT jumped first (`seekRunsLate`) or the seek run
+    given up (`seekRunsAbandoned`) - was a plain restart, so QBX-530's
+    CaptureBridge replay served the input of the entries it dropped again
+    (measured on main 9254fa46: 2048 frames and a rewind at (4)'s give-up,
+    1024 and a rewind when the RT jumped first). It now keeps the seek's
+    rule, as the adoption does: what it drops is counted in
+    `seekRunUnplayed`, never served again, and a replay owed from an
+    earlier restart is dropped with it (`applyReposition()`, marked by the
+    wake that makes the seek's reposition). QBX-530's replay stays for
+    every restart that is not a seek (inv. 17 as amended). Counted in
+    `restartReplaysSinceSeek() restartUnplayedSinceSeek()` (0 across a
+    seek). Gates: the QBX-544 block's (4) (`restartUnplayedFrames`
+    unchanged, no replay, no rewind, the seek run's frames counted exactly)
+    and (L) (the RT jumps first: the same, the old queue's 1024 counted);
+    `live_seek_no_replay` at product level through `inject-seek-late`
+    (`LiveGraphPump::deferNextSeekForTest()`). Sabotage (the seek's
+    reposition counted as a restart): (4), (L) and the qxa fail, each on its
+    own. A SEEK WHILE STOPPED IS STILL QBX-530'S RESTART: a plain
+    `requestReposition()`, and it replays; making it a seek brought
+    QBX-530's empty pulls back (`inShort` 3 - 7, `inMargin=0`), so it waits
+    for the author (plan 61 §3.7).
 
 35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
     THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO

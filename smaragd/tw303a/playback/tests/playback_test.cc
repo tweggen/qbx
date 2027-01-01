@@ -2407,6 +2407,12 @@ int runLiveSweep(int argc, char **argv);
 //   (R) QBX-530 ACROSS A SEEK RUN (§3.7 "Limits"): the old run's unplayed
 //       frames at the adoption are counted (seekRunUnplayed, exactly) and
 //       NOT served again (no restart replay, no rewind of the input).
+//   QBX-545 (the author's decision: a replay across a seek is a defect):
+//   (4) also gives nothing back at the give-up - the seek run's frames are
+//       counted in seekRunUnplayed, restartUnplayedFrames stays, no rewind;
+//   (L) A PLAIN SEEK, NO SEEK RUN (case 1): the RT jumps before the pump
+//       sees the request; the reposition at the real clock drops the old
+//       queue, counted with the seek, and replays nothing.
 // ==================================================================
 namespace {
 class SeekRampStream : public twLiveInputSource {
@@ -2456,7 +2462,8 @@ static void runQbx544(tw303aEnvironment &env)
         bool          nothingSwitched = false;
     };
 
-    // mode 3, 4, 5 (adopt first then second), 6 (5b: second only), 7 (R)
+    // mode 3, 4, 5 (adopt first then second), 6 (5b: second only), 7 (R),
+    // 8 (L, QBX-545: the RT jumped before the pump saw the seek)
     auto run = [&](int mode) {
         Out o;
         std::thread th([&] {
@@ -2560,6 +2567,17 @@ static void runQbx544(tw303aEnvironment &env)
                     o.starvedDelta = (std::int64_t)ring.starvedFrames() - starved0;
                     std::this_thread::sleep_for(
                         std::chrono::milliseconds(LiveGraphPump::kSeekAdoptMaxMs + 50));
+                    // QBX-545: what the give-up drops - the armed seek run's
+                    // own entries at T (the old queue has run dry) - is
+                    // counted with the seek, never served again.
+                    {
+                        const std::uint64_t armed = ring.armedSeekRun();
+                        std::int64_t f = 0;
+                        twLiveRingEntry e;
+                        for (std::uint32_t i = 0; i < ring.capacity() && ring.peekAt(i, e); ++i)
+                            if (armed != 0 && e.runId == armed) f += (std::int64_t)e.frames;
+                        o.expectUnplayed = f;
+                    }
                     // The first callback after kSeekAdoptMaxMs: its wake gives up.
                     seekT = T;
                     clock.stamp(want - (std::int64_t)BLOCK, want, 0);
@@ -2589,6 +2607,21 @@ static void runQbx544(tw303aEnvironment &env)
                 }
                 phase = 2;
                 jump(T2, 2);
+                for (int i = 0; i < 16; ++i) step();
+                o.expectGap = 0;
+            } else if (mode == 8) {
+                // QBX-545 (L): A PLAIN SEEK, OUTSIDE A SEEK RUN (§3.7 case 1):
+                // the RT makes the jump before any wake has seen the request,
+                // so no seek run is armed; the wake after it repositions at
+                // the real clock. The old queue it drops is counted with the
+                // seek and not served again.
+                const std::int64_t T = want - 437;
+                std::int64_t end = 0, ahead = 0;
+                oldQueue(end, ahead);
+                o.expectUnplayed = ahead;
+                pump.requestSeekTo((offset_t)T, 1);
+                phase = 2;
+                jump(T, 1);
                 for (int i = 0; i < 16; ++i) step();
                 o.expectGap = 0;
             } else if (mode == 7) {
@@ -2667,6 +2700,26 @@ static void runQbx544(tw303aEnvironment &env)
         CHECK(o.silentAfter == 0 && o.heldPullsAfter == 0 && o.wrong == 0 && o.seekMaterial == 0,
               "QBX-544 (4): from the wake that gave up, the old timeline plays gapless at the real "
               "clock, and the seek run's material never plays");
+        // QBX-545 (the author's decision): measured on main 9254fa46 the
+        // give-up was a plain restart, restartUnplayed 2048 and one rewind.
+        CHECK(o.replays == 0 && o.restartUnplayed == 0 && o.rewinds == 0,
+              "QBX-545 (4): the give-up restarts at the real clock WITHOUT replaying the input "
+              "(restartUnplayedFrames unchanged, no restart replay, the input never rewound)");
+        CHECK(o.expectUnplayed > 0 && (std::int64_t)o.unplayed == o.expectUnplayed,
+              "QBX-545 (4): ...the abandoned seek run's frames are counted with the seek, exactly");
+    }
+    {
+        const Out o = run(8);
+        show("(L) a plain seek the RT made first (no seek run)", o);
+        CHECK(o.ran && o.silentBefore == 0 && o.wrong == 0 && o.silentAfter == 0,
+              "QBX-545 (L): the case ran, gapless before the seek and from the jump");
+        CHECK(o.seekRuns == 0 && o.late == 1 && o.adopted == 0 && o.abandoned == 0,
+              "QBX-545 (L): no seek run armed, the seek made late at the real clock");
+        CHECK(o.replays == 0 && o.restartUnplayed == 0 && o.rewinds == 0,
+              "QBX-545 (L): the seek's restart replays no input (restartUnplayedFrames "
+              "unchanged, the input never rewound)");
+        CHECK(o.expectUnplayed > 0 && (std::int64_t)o.unplayed == o.expectUnplayed,
+              "QBX-545 (L): ...the old queue it dropped is counted with the seek, exactly");
     }
     {
         const Out o = run(5);

@@ -504,6 +504,37 @@ bool SInjectPumpLateAction::readXml( const QDomElement &elem, int )
     return ok && frames_ > 0;
 }
 
+// --- inject-seek-late (QBX-545 test seam) -----------------------------------
+
+QStringList SInjectSeekLateAction::knownAttributes() const
+{
+    return { QStringLiteral( "ms" ) };
+}
+
+SApplyResult SInjectSeekLateAction::apply( SProject * )
+{
+    SLiveMonitor *lm = SApplication::app().liveMonitor();
+    if( !lm || !lm->deferPumpSeekForTest( ms_ ) ) {
+        qWarning() << "inject-seek-late: no live pump";
+        return { false, nullptr };
+    }
+    qWarning() << "inject-seek-late: TEST FAULT - the live pump is descheduled for" << ms_
+               << "ms at the next seek";
+    return { true, nullptr };
+}
+
+void SInjectSeekLateAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "ms", QString::number( ms_ ) );
+}
+
+bool SInjectSeekLateAction::readXml( const QDomElement &elem, int )
+{
+    bool ok = false;
+    ms_ = elem.attribute( "ms", "60" ).toInt( &ok );
+    return ok && ms_ > 0;
+}
+
 // --- set-live-tail-cap (QBX-454 test seam) -----------------------------------
 
 QStringList SSetLiveTailCapAction::knownAttributes() const
@@ -2129,6 +2160,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "inject-pump-late" ),
         []{ return new SInjectPumpLateAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "inject-seek-late" ),
+        []{ return new SInjectSeekLateAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "inject-late-pages" ),
         []{ return new SInjectLatePagesAction; } ),

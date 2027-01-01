@@ -1247,6 +1247,14 @@ if(TEST qxa.live_input_late_block)
         RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
 endif()
+# QBX-545 (plan 61 section 3.7): a seek gives no input back - a late seek (the
+# inject-seek-late seam) and an adopted one, on the monitored autosaw; wall
+# clock like live_rederive_audio above.
+if(TEST qxa.live_seek_no_replay)
+    set_tests_properties(qxa.live_seek_no_replay PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
+endif()
 # QBX-465 (shell inv. 107): an input picked AFTER the arm is heard, and a
 # channel changed while monitored is heard, on a driver that opens only the
 # input channels asked for and changes that set only while it is stopped --
