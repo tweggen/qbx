@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-538 (playback inv. 34 (5)): A SEEK BACK BY LESS THAN THE PUMP'S LEAD
+  PLUS A BLOCK, WHILE A HAND-BACK TAIL IS IN FLIGHT.
+
+  Track 0 "Keys": the test sine with a MIDI input, one E4 at velocity 20
+  from 0.5 s to 7.0 s, panned LEFT. Track 1 "Pad": the same, an A3, panned
+  RIGHT, so each channel is one track. Both armed at 2.0 s.
+  The seek is made with set-locator back=N: the engine clock's next frame
+  less N frames.
+
+    (R) the reference: both tracks stay armed, a seek back by 1536.
+    (S) Keys disarmed at 3.0 s (the tail paced to 4 x realtime, so it is in
+        flight) and at once a seek back by 1536; Pad stays armed.
+    (T) the same with a seek back by 512.
+    (U) the same with a seek back by 2560.
+
+  Capture frames are device time. The check, per channel (per track): no
+  silent run over 8 frames (a sine's own zero crossing) over capture
+  140000 - 170000.
+
+  MEASURED ON MAIN bcd8bb10 (3 of 3 runs, identical): BOTH tracks silent,
+  on both channels, for exactly the seek's length from capture 145408:
+  (R) 1536, (S) 1536, (T) 512, with or without a tail in flight; (U) 2560
+  no gap (the distance test saw it). The pump saw a seek only through the
+  clock, which the RT stamps at the target plus one callback.
+  FIXED (playback inv. 34 (e), plan 61 section 3.7): the seek's target and
+  ticket reach the pump with its request; the pump pre-renders a SEEK RUN
+  at the target, and the RT adopts it in the callback that makes the jump.
+  No silent run over 8 frames on either channel in (R), (S), (T), (U), 3 of
+  3 runs (and 3 of 3 again before the PR). With the pump ignoring the
+  ticket (sabotaged): 1536, 1536, 512 frames again.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_handback_short_seek_back">
+
+  <setup project="new"/>
+
+  <actions>
+    <watch-qt-free/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="KeysClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Pad"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="15360" name="PadClip"/>
+    <add-note clip="1,0" tick="960" dur="12480" key="57" velocity="20" channel="0"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <!-- (R) the reference: both armed through the seek. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <set-locator back="1536"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <dump-playback-capture filename="ref.wav" minFrames="190000"/>
+    <assert-audio-continuity filename="ref.wav" channel="0" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="ref.wav" channel="1" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <wait-ms ms="1500"/>
+
+    <!-- (S) a seek back by 1536 inside the tail. -->
+    <set-live-tail-pace speed="4"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-locator back="1536"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <dump-playback-capture filename="back1536.wav" minFrames="190000"/>
+    <assert-audio-continuity filename="back1536.wav" channel="0" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="back1536.wav" channel="1" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <wait-ms ms="1500"/>
+
+    <!-- (T) back by 512. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-locator back="512"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <dump-playback-capture filename="back512.wav" minFrames="190000"/>
+    <assert-audio-continuity filename="back512.wav" channel="0" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="back512.wav" channel="1" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <wait-ms ms="1500"/>
+
+    <!-- (U) back by 2560. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-locator back="2560"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <dump-playback-capture filename="back2560.wav" minFrames="190000"/>
+    <assert-audio-continuity filename="back2560.wav" channel="0" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="back2560.wav" channel="1" startFrame="140000" frameCount="30000"
+                             maxGapFrames="8"/>
+    <wait-ms ms="300"/>
+    <set-live-tail-pace speed="0"/>
+
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
+    <assert-qt-free/>
+  </actions>
+  <assertions><assert-track-count equals="2"/></assertions>
+</SActionScript>

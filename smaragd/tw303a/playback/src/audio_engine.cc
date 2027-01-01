@@ -155,12 +155,22 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
     // next tick and restarts its chain from the new position; until those pages
     // are frozen the pulls below simply underrun to silence for a moment.
     if (seekPending_.exchange(false, std::memory_order_acquire)) {
+        // QBX-538: the ticket posted with the target, read under the pair's
+        // sequence word. A second request writing while we read would pair
+        // one seek's target with the other's ticket: that reading is called
+        // untracked (0), and the live lane takes its fallback.
+        const uint64_t s0 = seekSeq_.load(std::memory_order_acquire);
+        const uint64_t seekAt = seekTarget_.load(std::memory_order_acquire);
+        const uint64_t tk = seekTicket_.load(std::memory_order_acquire);
+        const uint64_t s1 = seekSeq_.load(std::memory_order_acquire);
+        adoptedSeekTicket_ = ((s0 & 1u) == 0 && s0 == s1) ? tk : 0;
+        seekAdoptedInPull_ = true;
         // The target is TIMELINE; the seek ADOPTS the pending read-ahead with
         // it (proposal 60 M6), so the root is read at target + path(root).
         adoptReadAhead_();
         cancelFlipFade_();   // M8: a seek supersedes any crossfade in progress
         // M10: signed -- a position below 0 is a lead-in of silence.
-        setRootReadPos_((int64_t) seekTarget_.load(std::memory_order_relaxed)
+        setRootReadPos_((int64_t) seekAt
                         + readAhead_.load(std::memory_order_relaxed));
         currentFrozenPage_ = nullptr;
         prevFrozenPage_ = nullptr;
@@ -908,10 +918,15 @@ void AudioEngine::seekTo(uint64_t offsetSamples) {
     resetResamplers();
 }
 
-void AudioEngine::requestSeek(uint64_t offsetSamples) {
+void AudioEngine::requestSeek(uint64_t offsetSamples, uint64_t ticket) {
     // Post the target; the RT pull thread adopts it at the top of pullBlock().
     // Ordered so the RT's acquire-exchange of seekPending_ sees seekTarget_.
-    seekTarget_.store(offsetSamples, std::memory_order_relaxed);
+    // QBX-538: the target and its ticket as a pair, under a sequence word
+    // (one writer at a time: the main thread, and a re-root's seek).
+    seekSeq_.fetch_add(1, std::memory_order_acq_rel);   // odd: writing
+    seekTarget_.store(offsetSamples, std::memory_order_release);
+    seekTicket_.store(ticket, std::memory_order_release);
+    seekSeq_.fetch_add(1, std::memory_order_acq_rel);   // even: stable
     seekPending_.store(true, std::memory_order_release);
 }
 
@@ -1388,7 +1403,10 @@ void AudioEngine::setFrozenDemandRoot( const std::shared_ptr<twComponent> &root,
     // the two lanes disagreeing about what a page at a position even contains.
     // TIMELINE, as every seek target is (proposal 60 M6): the re-root's
     // seek adopts the read-ahead of the NEW root (twSpeaker sets it first).
-    seekTarget_.store( currentPosition(), std::memory_order_relaxed );
+    seekSeq_.fetch_add( 1, std::memory_order_acq_rel );   // QBX-538: untracked
+    seekTarget_.store( currentPosition(), std::memory_order_release );
+    seekTicket_.store( 0, std::memory_order_release );
+    seekSeq_.fetch_add( 1, std::memory_order_acq_rel );
     seekPending_.store( true, std::memory_order_release );
     readaheadCv_.notify_one();
 }

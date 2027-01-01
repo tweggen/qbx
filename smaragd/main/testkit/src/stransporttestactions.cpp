@@ -33,20 +33,38 @@ SApplyResult SSetLocatorAction::apply(SProject *project)
     // The scripted stand-in for a user clicking the ruler/timeline to seek —
     // a direct navigation (item o), so it updates lastNavigatedLocatorPos_
     // exactly as sstdmixerview.cpp's real click handler does.
-    SApplication::app().setGlobalLocatorPos((offset_t)position_);
-    SApplication::app().noteUserNavigatedLocator((offset_t)position_);
+    offset_t to = (offset_t)position_;
+    if (back_ >= 0) {
+        // QBX-538: a seek BACK by `back` frames from where the ENGINE is now
+        // (its clock's next frame, the position the live pump paces on), so a
+        // case can seek back by less than the pump's lead plus a block - a
+        // distance no absolute position can hit while the clock runs.
+        std::shared_ptr<twSpeaker> spk = SApplication::app().getSpeaker();
+        const twEnginePosition p = spk ? spk->engineClock().read() : twEnginePosition{};
+        if (!spk || !p.valid()) {
+            qWarning() << "set-locator FAILED: back= needs a running engine clock";
+            return {false, nullptr};
+        }
+        to = std::max<offset_t>(0, (offset_t)p.nextFrame - back_);
+        qInfo().noquote() << "set-locator back=" << back_ << "engine at" << (qlonglong)p.nextFrame
+                          << "->" << (qlonglong)to;
+    }
+    SApplication::app().setGlobalLocatorPos(to);
+    SApplication::app().noteUserNavigatedLocator(to);
     return {true, nullptr};
 }
 
 void SSetLocatorAction::writeXml(QDomElement &elem) const
 {
     elem.setAttribute("position", QString::number(position_));
+    if (back_ >= 0) elem.setAttribute("back", QString::number(back_));
 }
 
 bool SSetLocatorAction::readXml(const QDomElement &elem, int /*version*/)
 {
     position_ = elem.attribute("position", "0").toULongLong();
-    return true;
+    back_     = elem.hasAttribute("back") ? elem.attribute("back").toLongLong() : -1;
+    return back_ >= -1;
 }
 
 static const bool s_reg_set_locator = (

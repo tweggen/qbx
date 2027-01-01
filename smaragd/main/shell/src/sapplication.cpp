@@ -746,8 +746,12 @@ void SApplication::setGlobalLocatorPos( offset_t o )
     // back, taken back, so the pump restarts it at `o` in time for the first
     // block there.
     if( isPlaying_ && liveMonitor_ ) liveMonitor_->aboutToSeek();
+    // QBX-538 (plan 61 §3.7): the seek's ticket travels to the live lane
+    // with its target (seeked() below), so the pump's seek run is adopted by
+    // the callback that makes this jump.
+    std::uint64_t seekTicket = 0;
     if( isPlaying_ && t3Speaker_ )
-        t3Speaker_->requestSeek( o );
+        seekTicket = t3Speaker_->requestSeek( o );
 
     // A locate while running: the MIDI queue describes a playhead that no
     // longer exists, so it is dropped, every sounding note is released and the
@@ -761,7 +765,7 @@ void SApplication::setGlobalLocatorPos( offset_t o )
     // the anchor and the automation hold, so it is a plan rebuild plus one
     // explicit reposition - drift detection alone would make the first block
     // after the seek a race.
-    if( liveMonitor_ ) liveMonitor_->seeked();
+    if( liveMonitor_ ) liveMonitor_->seeked( o, seekTicket );
 }
 
 void SApplication::setGlobalLocatorPosRealtime( offset_t o )

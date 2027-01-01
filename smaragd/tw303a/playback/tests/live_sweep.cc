@@ -103,7 +103,7 @@ const char *const kChanName[kCh] = { "stay", "heavy", "lat", "kid" };
 enum Ctx { kPump, kArriving, kRechased, kDeparting, kReleased, kTakenBack, kCtxN };
 enum Phase { kSteady, kPosted, kInBlock, kComplete, kReopened, kCancelled, kPhaseN };
 enum Ev { kArm, kDisarm, kLagGrow, kLagShrink, kAlignGrow, kAlignShrink, kSeek, kWrap,
-          kShrinkGrow, kSeekAlignGrow, kEvN };
+          kShrinkGrow, kSeekAlignGrow, kSeekBack, kEvN };
 
 const char *const kCtxName[kCtxN]     = { "pump", "arriving", "rechased", "departing",
                                           "released", "takenback" };
@@ -111,7 +111,7 @@ const char *const kPhaseName[kPhaseN] = { "steady", "posted", "inblock", "comple
                                           "reopened", "cancelled" };
 const char *const kEvName[kEvN]       = { "arm", "disarm", "laggrow", "lagshrink",
                                           "aligngrow", "alignshrink", "seek", "wrap",
-                                          "shrinkgrow", "seekaligngrow" };
+                                          "shrinkgrow", "seekaligngrow", "seekback" };
 
 struct CellSpec {
     Ctx   ctx;
@@ -145,6 +145,10 @@ bool applies( Ctx c, Ev e )
     // QBX-509: a seek, then an alignDelay grow of G within G frames (the
     // always-running alignment line may replay pre-seek material).
     if( e == kSeekAlignGrow ) return c == kPump;
+    // QBX-538 (inv. 34 (5)): a seek BACK by less than the pump's lead plus a
+    // block, announced as the product does (the request before the jump):
+    // with no tail (the pump context) and with a tail in flight.
+    if( e == kSeekBack ) return c == kPump || c == kDeparting;
     // A second hand-back after a claim waits, in the monitor, until the
     // first is served (one tail per plan): monitor-side, live_* qxa only.
     if( e == kDisarm && ( c == kReleased || c == kTakenBack ) ) return false;
@@ -364,6 +368,11 @@ struct Sim {
     std::vector<std::uint8_t> pumpBlk;  // per frame: a block the RT went (partly) without
     std::uint64_t             silentFrames = 0;
     std::uint64_t             gatedBlocks  = 0;   // pulls in which the gate refused an entry
+    // QBX-538: pulls in which the RT met THE FUTURE - the ring's head is
+    // for a position past the one it wants (mixStream's notYet): it had the
+    // pump's material, but for a timeline the clock has moved back from.
+    std::uint64_t             futurePulls  = 0;
+    bool                      futureIsMiss = false;   // QBX-538: set for the seekback cells
     RootModel                 root;
     std::int64_t              dev = 0;   // device frames pulled, monotone
     Sim( twEngineClock &c, twLiveMixRing &r ) : clock( c ), ring( r )
@@ -450,8 +459,17 @@ struct Sim {
         // The PUMP class is a block the ring had nothing for (a gap, a
         // starvation): framesSilent also counts what the epoch GATE refused,
         // and a refusal is the RT's verdict, never excused as a pump miss.
-        const bool without = stats.starved > 0 || ( stats.framesSilent > 0 && stats.gated == 0 );
+        // QBX-538: in a seekback cell, nor is a gap in front of the FUTURE
+        // (the ring held the pump's material for a position past the one
+        // wanted: the timeline the clock moved back from, a seek the pump did
+        // not make - its decision, not its lateness), so P2 counts it. Only
+        // there: the tail contexts' unannounced wraps meet such gaps too
+        // (futurePulls), pinned as they are.
+        const bool without = stats.starved > 0 ||
+                             ( stats.framesSilent > 0 && stats.gated == 0 &&
+                               !( futureIsMiss && stats.notYet > 0 ) );
         gatedBlocks += stats.gated > 0 ? 1 : 0;
+        futurePulls += stats.notYet > 0 ? 1 : 0;
         silentFrames += stats.framesSilent;
         for( int k = 0; k < kCh; ++k ) rec[k].insert( rec[k].end(), o[k].begin(), o[k].end() );
         for( length_t i = 0; i < kBlock; ++i ) {
@@ -521,6 +539,7 @@ struct Result {
     TrackAcc    acc[kCh];
     const char *role[kCh] = { "-", "-", "-", "-" };
     std::uint64_t pumpMissFrames = 0;
+    std::uint64_t futurePulls = 0;   // QBX-538: see Sim::futurePulls
     std::uint64_t gatedPulls = 0, armFades = 0, seamFades = 0, hardFlips = 0;
     int           finishesBeforeEvent = 0;
     std::string sig() const
@@ -658,6 +677,12 @@ private:
     std::uint64_t joinBlocksAtPost_ = 0;
     int   guard_ = 0;
     std::int64_t pendingGrowAt_ = -1, pendingAlignAt_ = -1, pendingSeekAt_ = -1;
+    // QBX-538: the seek back's jump, made once the pump has woken on the
+    // seek's request (SApplication::setGlobalLocatorPos(): the monitor, then
+    // requestSeek(), which the RT adopts at its next callback).
+    std::int64_t pendingBackBy_ = 0, pendingBackTo_ = 0;
+    std::uint64_t seekTickets_ = 0, backTicket_ = 0;
+    int          pumpWakes_ = 0, pumpWakesAtBack_ = 0;
     std::vector<Shape> shapes_;   // every shape published in the window (P4's legal offsets)
     std::vector<std::int64_t> jumpsBy_;   // each seek's or wrap's distance (stale material)
     // The model monitor's state: SLiveMonitor's tailStage_, disarmEpoch_,
@@ -674,7 +699,9 @@ private:
 Rig::Rig( tw303aEnvironment &env, const CellSpec &spec )
     : env_( env ), spec_( spec ), rate_( (int)env.getSRate() ), sim_( clock_, ring_ )
 {
-    seekLike_ = spec.ev == kSeek || spec.ev == kWrap || spec.ev == kSeekAlignGrow || spec.ctx == kTakenBack ||
+    sim_.futureIsMiss = spec.ev == kSeekBack;
+    seekLike_ = spec.ev == kSeek || spec.ev == kWrap || spec.ev == kSeekAlignGrow || spec.ev == kSeekBack ||
+                spec.ctx == kTakenBack ||
                 spec.ph == kCancelled;
     Sim *sim = &sim_;
     auto make = [&]( const char *name, int chan, double speed, bool lat ) {
@@ -832,6 +859,7 @@ auto Rig::party( twLiveRole role, F &&fn ) -> decltype( fn() )
     t_step = id;
     struct Restore { int was; ~Restore() { t_step = was; } } restore{ was };
     twLiveRoleScope scope( role );
+    if( role == twLiveRole::Pump ) ++pumpWakes_;
     auto r = fn();
     snapshot( after );
     judge( id, before, after );
@@ -1002,6 +1030,29 @@ void Rig::applyEvent( Ev e )
         seekTo( sim_.played + 2 * rate_ + 137, true );
         pendingAlignAt_ = sim_.played + (std::int64_t)kGrow / 2;   // within G frames
         break;
+    case kSeekBack:
+        // QBX-538 (plan 61 §3.7): back by 437 frames - under the pump's
+        // lead (2 blocks) plus a block from where the pump stands whatever it
+        // has queued, and not a multiple of the tag's period - in the
+        // product's order: the monitor first (the hold, or the take-back),
+        // then the engine's request numbered by its TICKET, then the pump's
+        // request with the target and the ticket (SLiveMonitor::seeked()),
+        // and the jump at the RT's next callback after the pump's next wake
+        // (pendingEvents()), which adopts the seek run.
+        if( tail_ ) {
+            const twLiveTail::State st = tail_->state();
+            if( st == twLiveTail::State::Running || st == twLiveTail::State::Complete )
+                tail_->holdForSeek();
+            if( tailStage_ == 2 && st == twLiveTail::State::Released ) takeBack();
+        }
+        pendingBackTo_   = sim_.played - 437;
+        backTicket_      = ++seekTickets_;
+        if( tailStage_ == 0 ) publish( shape_, false, sim_.root.latest, 0, -1, armWindowMask() );
+        else                  publish( shape_, false );
+        pump_->requestSeekTo( (offset_t)pendingBackTo_, backTicket_ );
+        pendingBackBy_   = 437;
+        pumpWakesAtBack_ = pumpWakes_;
+        break;
     default: break;
     }
 }
@@ -1039,6 +1090,15 @@ void Rig::secondEvent()
 // time (sim positions: after a seek they count from the new position).
 void Rig::pendingEvents()
 {
+    if( pendingBackBy_ > 0 && pumpWakes_ > pumpWakesAtBack_ ) {
+        pendingBackBy_ = 0;
+        std::lock_guard<std::mutex> lk( sim_.m );
+        jumpsBy_.push_back( pendingBackTo_ - sim_.played );
+        // The RT's callback that adopts the seek: the jump, the clock's
+        // stamp, then (twSpeaker::adoptLiveSeek_()) the ring's adoption.
+        sim_.start( pendingBackTo_ );
+        ring_.adoptSeek( backTicket_, clock_.read().seq );
+    }
     if( pendingSeekAt_ >= 0 && sim_.played >= pendingSeekAt_ ) {
         pendingSeekAt_ = -1;
         seekRepublish();
@@ -1530,13 +1590,15 @@ Result Rig::oracle()
     r.pumpLocks      = pumpLocks_.load();
     r.pumpBlockFirst = pumpBlockFirst_;
     r.pumpMissFrames = sim_.silentFrames;
+    r.futurePulls = sim_.futurePulls;
     r.gatedPulls = sim_.gatedBlocks;
     r.armFades = sim_.root.armFades; r.seamFades = sim_.root.seamFades;
     r.hardFlips = sim_.root.hardFlips; r.finishesBeforeEvent = finishesBeforeEvent_;
 
     // Roles: who is the target of what (O9's attribution, P2's staying set).
     const bool tailCtx = spec_.ctx == kDeparting || spec_.ctx == kReleased || spec_.ctx == kTakenBack;
-    const bool evOnTarget = spec_.ev != kArm && spec_.ev != kSeek && spec_.ev != kWrap;
+    const bool evOnTarget = spec_.ev != kArm && spec_.ev != kSeek && spec_.ev != kWrap &&
+                            spec_.ev != kSeekBack;
     bool staying[kCh] = { true, true, true, false };
     r.role[cStay] = "staying";
     switch( spec_.ctx ) {
@@ -1692,10 +1754,11 @@ void show( const CellSpec &c, const Result &r )
                 (long long)a.gapSeams, (long long)a.blend, a.resets, (long long)a.firstSound,
                 (long long)a.lastSound );
     }
-    printf( "      observed=%lld blockedWaits=%llu forced=%llu ringSilent=%llu gatedPulls=%llu "
+    printf( "      observed=%lld blockedWaits=%llu forced=%llu ringSilent=%llu futurePulls=%llu gatedPulls=%llu "
             "root: armFades=%llu seamFades=%llu hardFlips=%llu finishesBeforeEvent=%d\n",
             (long long)r.observed, (unsigned long long)r.blockedWaits,
             (unsigned long long)r.forced, (unsigned long long)r.pumpMissFrames,
+            (unsigned long long)r.futurePulls,
             (unsigned long long)r.gatedPulls, (unsigned long long)r.armFades,
             (unsigned long long)r.seamFades, (unsigned long long)r.hardFlips, r.finishesBeforeEvent );
     printf( "      owners: shadow=%llu transfers=%llu idDups=%llu conflicts=%llu | P5 pumpBlock=%d "
@@ -1760,6 +1823,18 @@ int runLiveSweep( int argc, char **argv )
                     printf( "FAIL %s: P6 the second arrival's first render was by role %d (2 = the "
                             "join worker), early chases by the pump %d\n", spec.id().c_str(),
                             r.kidFirstRole, r.kidPumpChases );
+                    ++failures;
+                }
+                // QBX-538 (inv. 34 (e)): A SEEK BACK BY LESS THAN THE LEAD
+                // PLUS A BLOCK IS A SEEK. The seek run is adopted at the jump,
+                // so the RT never meets the future (the queued run of the
+                // timeline it left, silent until the clock reaches it) - held
+                // beside the pin, whose P2 counts that gap in these cells.
+                if( spec.ev == kSeekBack && r.reached && r.futurePulls != 0 ) {
+                    printf( "FAIL %s: the seek back was not repositioned - the RT met the "
+                            "queued future in %llu pull(s), %llu frame(s) silent\n",
+                            spec.id().c_str(), (unsigned long long)r.futurePulls,
+                            (unsigned long long)r.pumpMissFrames );
                     ++failures;
                 }
                 if( r.observerSilent ) {

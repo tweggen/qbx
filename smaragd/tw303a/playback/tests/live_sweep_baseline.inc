@@ -81,6 +81,18 @@
 //     with its output written into the history. Re-pinned, P3 -> 0; its
 //     P4=1 is the shrink's own seam (D5), as in .lagshrink. No other cell
 //     moved: 134 cells, 62 pass, 72 fail.
+//  QBX-538 (plan 61 §3.7; playback inv. 34 (5) as amended): A SEEK BACK BY
+//     LESS THAN THE LEAD PLUS A BLOCK. New event `seekback` (pump,
+//     departing): back by 437 frames in the product's order (the request
+//     with the target and its ticket, then the jump, which adopts the seek
+//     run). In these cells a gap in front of queued future entries counts
+//     in P2 (it is not the pump's lateness). Measured on main bcd8bb10 (no
+//     seek run): departing.{posted,inblock,complete}.seekback left every
+//     track 437 frames silent in front of the old run's queue (and the held
+//     check fails: the RT met the future); pump.steady.seekback was seen by
+//     the distance test (the sweep stamps the target, not target + one
+//     callback) and paid the seek's re-chase, P4=5802 (D2). With the seek
+//     run all four pass. No other cell moved: 138 cells, 66 pass, 72 fail.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -90,6 +102,7 @@
     { "pump.steady.seek", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
     { "pump.steady.wrap", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
     { "pump.steady.seekaligngrow", "P1=0 P2=0/0/0 P3=0 P4=8555 lock=0 to=0" },
+    { "pump.steady.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.posted.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -201,6 +214,9 @@
     { "departing.inblock.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
     { "departing.inblock.wrap.timeout", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "departing.complete.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
+    { "departing.posted.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "departing.inblock.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "departing.complete.seekback", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "released.steady.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
     { "released.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "released.steady.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },

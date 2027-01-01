@@ -5378,6 +5378,14 @@ race on freed memory, which a passing run cannot show).
        `wait-live-handback` waits for a stage (a test seam). Gates:
        `live_handback_seek_restart` (S), (H), (P), (C), `playback_test`
        "QBX-454" (7h), (8), (8w) (QBX-487: now (8l)).
+       THE SEEK CARRIES ITS TARGET AND TICKET (QBX-538, 2027-01-01; playback
+       inv. 34 (e), plan 61 §3.7). `setGlobalLocatorPos()` keeps the ticket
+       `twSpeaker::requestSeek()` returns and calls `seeked(o, ticket)`;
+       while playing, `seeked()` asks `LiveGraphPump::requestSeekTo(o,
+       ticket)` in place of `requestReposition()` (both the PreRender branch
+       and the plain one), so the pump pre-renders the seek run the RT adopts
+       when it jumps. Stopped, or with no ticket, it is the plain request as
+       before. Gate: `live_handback_short_seek_back`.
        A WRAP AFTER THE CLAIM IS SEEN COMING (QBX-487, 2026-12-23; playback
        inv. 34 (d)). This corrects (2)'s last sentence: the pump knows the
        cycle end (`twSpeaker::setCycle()` writes it onto the live clock), so

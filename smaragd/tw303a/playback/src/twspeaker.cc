@@ -861,7 +861,20 @@ void twSpeaker::setCycle(bool enabled, offset_t startFrame, offset_t endFrame)
     }
 }
 
-void twSpeaker::requestSeek(offset_t frame)
+// QBX-538 (plan 61 §3.7): the callback in which the engine adopted a
+// ticketed seek hands the live ring that ticket, with the clock publication
+// from which the clock describes the new timeline: this callback's own stamp
+// when it made one, otherwise the next.
+void twSpeaker::adoptLiveSeek_(audio::AudioEngine *engine, bool liveOn, bool stamped)
+{
+    if (!engine) return;
+    std::uint64_t ticket = 0;
+    if (!engine->takeAdoptedSeek(ticket) || ticket == 0 || !liveOn) return;
+    const twEnginePosition p = engineClock_.read();
+    liveRing_.adoptSeek(ticket, stamped ? p.seq : p.seq + 1);
+}
+
+std::uint64_t twSpeaker::requestSeek(offset_t frame)
 {
     if (frame < 0) frame = 0;
     // Snapshot the engine under engineMutex_ (same rationale as setCycle) and
@@ -872,8 +885,14 @@ void twSpeaker::requestSeek(offset_t frame)
         // on the root-read position of the graph as it is NOW.
         syncReadAhead(*engine, engine->frozenRoot(),
                       liveBackingDelay_.load(std::memory_order_acquire));
-        engine->requestSeek((uint64_t) frame);
+        // QBX-538 (plan 61 §3.7): numbered, so the live lane's seek run is
+        // adopted by the callback that makes THIS jump.
+        const std::uint64_t ticket =
+            seekTickets_.fetch_add(1, std::memory_order_relaxed) + 1;
+        engine->requestSeek((uint64_t) frame, ticket);
+        return ticket;
     }
+    return 0;
 }
 
 // PROPOSAL 60 M8 (QBX-413, D12): A LATENCY PUBLICATION REACHES A RUNNING
@@ -1553,6 +1572,7 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
         std::fill_n(out, frames * channels, 0.0f);
         if (frozenPlaying && context_)
             context_->publishPosition(engine->currentPosition());
+        adoptLiveSeek_(engine, liveOn, false);   // QBX-538: no stamp made here
         return frames;
     }
 
@@ -1583,6 +1603,12 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
                             (std::int64_t) pos,
                             audio::MidiOutScheduler::hostNowNs() );
     }
+    // QBX-538 (plan 61 §3.7): THE SEEK RUN IS ADOPTED AFTER THE CALLBACK THAT
+    // JUMPED - after its live mix (which played the old run at the old
+    // position, blockStart being read before the pull) and after the clock
+    // stamp, so the pump that sees the adoption reads the new timeline's
+    // clock. From the next callback the old run is abandoned.
+    adoptLiveSeek_(engine, liveOn, frozenPlaying);
     return outFrames;
 }
 
