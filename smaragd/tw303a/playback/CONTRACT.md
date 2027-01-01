@@ -2271,8 +2271,10 @@ Invariants:
     reposition counted as a restart): (4), (L) and the qxa fail, each on its
     own. A SEEK WHILE STOPPED IS STILL QBX-530'S RESTART: a plain
     `requestReposition()`, and it replays; making it a seek brought
-    QBX-530's empty pulls back (`inShort` 3 - 7, `inMargin=0`), so it waits
-    for the author (plan 61 §3.7).
+    QBX-530's empty pulls back (`inShort` 3 - 7, `inMargin=0`). The author
+    decided (2027-01-01) that it keeps the replay: while stopped, input has
+    no timeline position, and the frames served again are ones the RT never
+    played, so nothing is heard twice (plan 61 §3.7).
 
 35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
     THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO

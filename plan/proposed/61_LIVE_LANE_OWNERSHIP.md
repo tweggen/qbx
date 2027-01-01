@@ -1270,12 +1270,14 @@ the seek's ticket: `seekLate=1`, `seekUnplayed` > 0, `sinceSeekReplays=0
 sinceSeekRestartUnplayed=0`, `inShort=0`, `inMargin=1`; then an adopted
 seek, the same). Measured with the fix disabled: (4) 2048 and a rewind,
 (L) 1024 and a rewind, the qxa `sinceSeekRestartUnplayed=1024` and the
-bridge rewound once; each fails on its own. **Not covered: a seek while
-STOPPED.** `SLiveMonitor::seeked()` asks a plain `requestReposition()`
+bridge rewound once; each fails on its own. **A seek while STOPPED keeps
+the replay (the author's decision, 2027-01-01).** `SLiveMonitor::seeked()` asks a plain `requestReposition()`
 then, QBX-530's stopped restart, and the input is served again (measured:
 4096, then 3072 frames, at two stopped seeks). Marking it a seek (tried)
 brings QBX-530's defect back - `inShort` 3 then 7 (empty input pulls, a
-silent monitored block) and `inMargin=0` - so it is left to the author.
+silent monitored block) and `inMargin=0`. While stopped the input has no
+timeline position and the frames served again were never played, so
+nothing is heard twice; the replay stays.
 
 ---
 
