@@ -60,13 +60,16 @@ namespace audio { class twPluginSlotProcessor; }
 // instance that was ready meanwhile and holds none of its resources is
 // stamped (disjointSteps()). A late frame is counted ON THE PUMP, at the
 // pump's late points (an arrival or a re-chase first heard past its deadline,
-// a join handed back past its frontier, a tail's run-out or starved block):
+// a join handed back past its frontier, a tail's run-out or starved block;
+// QBX-537, a disarm tail's join part first heard past the join member's
+// deadline, counted on the tail's renderer into the pump's account):
 // a CAPACITY miss when the late member was stamped - it was ready, with its
 // resources free, while its worker ran a member it shares nothing with, so a
 // second worker could have run it - and a RESOURCE miss otherwise. Under
 // one instance per worker a capacity miss is always WITHIN one worker: the
-// tail worker's instance has one member, so a tail's misses are resource
-// misses by construction.
+// tail worker's instance has one member, so a tail's own misses are resource
+// misses by construction (its join part is classified by the join member's
+// stamp).
 enum class twLiveDirection : int { Arriving = 0, Rechased = 1, Departing = 2 };
 
 const char *twLiveDirectionName( twLiveDirection d );

@@ -12020,6 +12020,10 @@ int main(int argc, char **argv)
             // QBX-488: the tail's part of the job.
             std::uint64_t tJoinHandOvers = 0, tJoinLate = 0, tJoinGap = 0, tJoinWaits = 0,
                           tJoinSilent = 0, tailJoins = 0, joinRetargets = 0;
+            // QBX-537: the lane's miss account and the tail's join-part late frames.
+            std::uint64_t capMiss = 0, resMiss = 0, lateEvents = 0, tJoinLateFrames = 0;
+            std::uint64_t pJoinSound = 0, pRechaseGap = 0;
+            std::int64_t  marginFrames = 0;   // the join member's deadline past its `want`
             int           tailState = -1;
             std::int64_t  tailWritten = 0;
             // QBX-490: the grow modes. The departing/staying generator's frames
@@ -12388,6 +12392,13 @@ int main(int argc, char **argv)
                 o.tJoinGap       = tail->joinGapFrames();
                 o.tJoinWaits     = tail->joinWaits();
                 o.tJoinSilent    = tail->joinSilentBlocks();
+                o.capMiss        = pump.jobCapacityMissFrames();
+                o.resMiss        = pump.jobResourceMissFrames();
+                o.lateEvents     = pump.jobLateEvents();
+                o.tJoinLateFrames = tail->joinLateFrames();
+                o.pJoinSound     = pump.joinSoundFrames();
+                o.pRechaseGap    = pump.rechaseGapFrames();
+                o.marginFrames   = ( 3 + ( (std::int64_t)p1->fadeFrames + BLOCK - 1 ) / BLOCK ) * BLOCK;
                 o.tailJoins      = pump.tailJoins();
                 o.joinRetargets  = pump.joinRetargets();
                 o.tailState      = (int)tail->state();
@@ -12538,6 +12549,12 @@ int main(int argc, char **argv)
                    (unsigned long long)o.tJoinLate, (unsigned long long)o.tJoinGap,
                    (unsigned long long)o.tJoinWaits, (unsigned long long)o.tJoinSilent,
                    (unsigned long long)o.joinRetargets, o.tailState, (long long)o.tailWritten);
+            printf("    QBX-537 account: capacity=%llu resource=%llu late points=%llu; tail join-part "
+                   "late frames=%llu (pump: joinSound=%llu rechaseGap=%llu; margin=%lld)\n",
+                   (unsigned long long)o.capMiss, (unsigned long long)o.resMiss,
+                   (unsigned long long)o.lateEvents, (unsigned long long)o.tJoinLateFrames,
+                   (unsigned long long)o.pJoinSound, (unsigned long long)o.pRechaseGap,
+                   (long long)o.marginFrames);
         };
         // QBX-482's bound for a re-chase's gap: chase + catch-up + 12 blocks.
         const std::int64_t gapBound =
@@ -12593,6 +12610,25 @@ int main(int argc, char **argv)
                       "QBX-488: the join hands its processors to the tail AT ITS FRONTIER, the "
                       "tail having played the job's buffer from within the join's bound ((S): the "
                       "seek ended the job; the tail's restart took them back, counted late)");
+            {
+                // QBX-537 (playback inv. 29's account): the tail's join part,
+                // first heard past the join member's deadline (`want` + the
+                // margin), is a late point - in the account by exactly that
+                // much, beside the pump's own first-heard point of the same
+                // member. The member is alone in its job (its worker ran no
+                // other member while it was ready): a RESOURCE miss.
+                const std::int64_t pumpFirst = (std::int64_t)std::max(o.pJoinSound, o.pRechaseGap);
+                const std::int64_t pumpLate  = std::max<std::int64_t>(0, pumpFirst - o.marginFrames);
+                const std::int64_t tailLate  = std::max<std::int64_t>(0, (std::int64_t)o.tJoinGap - o.marginFrames);
+                const bool tailJoinLate = tailed && !seek && m != 8 && m != 13;
+                CHECK(( !tailJoinLate || ( tailLate > 0 && (std::int64_t)o.tJoinLateFrames == tailLate ) ) &&
+                          ( tailJoinLate || o.tJoinLateFrames == 0 ) && o.capMiss == 0 &&
+                          (std::int64_t)o.resMiss == pumpLate + tailLate &&
+                          o.lateEvents == (std::uint64_t)( pumpLate > 0 ) + (std::uint64_t)( tailLate > 0 ),
+                      "QBX-537: a tail's join part first heard past the join member's deadline is in "
+                      "the lane's miss account by exactly its late frames, classified by the join "
+                      "member's stamp (alone in its job: a resource miss)");
+            }
             CHECK(o.joinDrops == ( m == 6 || m == 7 ? 1u : 0u ) &&
                       o.joinRetargets == ( m == 7 ? 1u : 0u ),
                   "QBX-488: an arriving track that leaves the plan is DROPPED from the job, which "

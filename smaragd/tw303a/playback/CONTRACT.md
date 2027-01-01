@@ -1280,7 +1280,13 @@ Invariants:
       frames at its late points - an arrival or a re-chase first heard past
       its deadline (by that much), a join handed back past its frontier (by
       that much, unless first heard there), a tail's run-out or starved block
-      (the block) - as a CAPACITY miss when the late member was stamped (ready,
+      (the block), and (QBX-537) a join part a disarm tail plays (inv. 36),
+      first heard there past the JOIN member's deadline (by that much:
+      `twLiveTail::joinLateFrames()`, counted where `joinGapFrames()` is, on
+      the tail's renderer, into the same account, which the pump shares with
+      the tail; a member split between the pump and a tail is so counted at
+      each side's first-heard point, each part by its own lateness) - as a
+      CAPACITY miss when the late member was stamped (ready,
       its resources free, while its worker ran a member it shares nothing
       with: a second worker could have run it), else as a RESOURCE miss
       (`jobCapacityMissFrames()`, `jobResourceMissFrames()`, `jobLateEvents()`;
@@ -1289,23 +1295,24 @@ Invariants:
       queued, before the deadline (inv. 41). Under one instance per worker a
       capacity miss is always WITHIN ONE WORKER (two members of the join
       worker's instance); the tail worker's instance holds one member, so a
-      tail's misses are resource misses by construction. Diagnostics, as
+      tail's OWN misses are resource misses by construction - its join part
+      is the join member's, classified by that member's stamp (the join
+      worker's). Diagnostics, as
       every per-job counter (inv. 41): never summed as the oracle.
       Gates: `playback_test` "QBX-506" (twLiveJob on its own: (P) the pick
       order, (S) the stamp - ready and disjoint only, (A) the account's
       split, (F) the tail worker's one-member instance), "QBX-501" (0) a
       capacity miss (B ready while the worker ran A's chase) and (6) a
-      resource miss with none of capacity (A alone in its job); QBX-488's
+      resource miss with none of capacity (A alone in its job), "QBX-486/488"
+      (QBX-537) a tail's join part first heard past the join member's
+      deadline, in the account by exactly its late frames; QBX-488's
       "each processor is chased ONCE" holds the direction change (plan 61
       M7's arm (a), the hand-over forgetting the run, fails it), and the
       sweep's `released.*` / `takenback.*` cells and the `live_handback_*`
       qxa cases the claim (arm (b), a tail left Arriving, leaves them
       unreached and failing). The sweep's log is byte for byte M6's.
       NOT COVERED: the deadline of a re-chase is the bound's fixed part, not
-      its chase (the member's own work, which O10 sheds); the late points are
-      the pump's existing ones, so a frame late inside a tail's join part
-      (`joinGapFrames()`, counted on the tail's renderer) is not in the
-      account; chosen triples of the sweep and a threaded subset under load,
+      its chase (the member's own work, which O10 sheds); chosen triples of the sweep and a threaded subset under load,
       run continuously, are QBX-536.
     THE ARRIVING ROW - AN ARRIVING TRACK'S CHASE RUNS ON THE PUMP'S JOIN
     WORKER, AND ONLY THE ARRIVING TRACK WAITS (QBX-460; the author's

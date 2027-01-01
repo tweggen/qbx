@@ -306,6 +306,16 @@ public:
     std::uint64_t joinGapFrames()     const { return joinGapFrames_.load( std::memory_order_relaxed ); }
     std::uint64_t joinWaits()         const { return joinWaits_.load( std::memory_order_relaxed ); }
     std::uint64_t joinSilentBlocks()  const { return joinSilentBlocks_.load( std::memory_order_relaxed ); }
+    // QBX-537 (playback inv. 29's account): the frames of the join part
+    // first heard here past the join member's DEADLINE (O9's: an arrival's
+    // `want`, a re-chase's `want` + its margin) - the twin of the pump's
+    // "first heard past its deadline" late point, counted where joinGapFrames()
+    // is, into the pump's account (setMissAccount()), classified by the
+    // JOIN member's stamp (its worker, the join worker, ran a disjoint member
+    // while it was ready: a capacity miss; else a resource miss).
+    std::uint64_t joinLateFrames()    const { return joinLateFrames_.load( std::memory_order_relaxed ); }
+    // PUMP THREAD, before attachJoin() (published with the hand-off).
+    void setMissAccount( std::shared_ptr<twLiveJob::MissAccount> a ) { missAcct_ = std::move( a ); }
     // The tail holds a job's processors (attached and not handed over).
     bool          joinHeld() const { return joinAttached_.load( std::memory_order_seq_cst ) &&
                                             !joinGone_.load( std::memory_order_seq_cst ); }
@@ -519,6 +529,9 @@ private:
     std::atomic<std::uint64_t> joinGapFrames_{ 0 };
     std::atomic<std::uint64_t> joinWaits_{ 0 };
     std::atomic<std::uint64_t> joinSilentBlocks_{ 0 };
+    std::atomic<std::uint64_t> joinLateFrames_{ 0 };
+    std::shared_ptr<twLiveJob::MissAccount> missAcct_;   // QBX-537
+    void noteJoinHeard_( offset_t pos );
     // The job's part of the block at `pos` (worker or the pump holding the
     // tail): fills rs_.subst / rs_.joinMask / rs_.joinBlk. False: wait - the
     // job's worker is in a block of a cancelled job, or the pump has the
