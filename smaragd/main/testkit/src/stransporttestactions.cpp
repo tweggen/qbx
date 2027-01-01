@@ -17,6 +17,7 @@
 #include "tw/core/twfraction.h"
 #include "tw/playback/twspeaker.h"
 #include <QApplication>
+#include <algorithm>
 #include <QCoreApplication>
 #include <QDomElement>
 #include <QElapsedTimer>
