@@ -1186,7 +1186,27 @@ and never a second renderer:
 run's unplayed frames are counted, not served again (the live input continues
 from where the pump's pre-render took it). Unannounced jumps (a loop wrap,
 a re-root's seek with no ticket) keep the clock rules as before (a wrap
-seen coming is inv. 34 (d)). The sweep's `seek` and `wrap` events still make
+seen coming is inv. 34 (d)).
+
+*(QBX-543, 2027-01-01; the author's decision "accept, gate the rest".)*
+**A wrap takes no seek ticket.** The engine wraps inside its pull and posts
+none, and `SLiveMonitor::seeked()` is not called: the pump sees the wrap by
+the clock moving back, and restarts a tail in flight on the pump there (a
+tail already claimed is asked back ahead of the wrap, inv. 34 (d)). With a
+cheap chase that is gapless for every live track, with a tail in flight
+and after a take-back (`live_handback_wrap_staying` (R), (D), (B), 3 of 3
+runs on main 12954a29). **A wrap whose chase outlasts the pump's slack is
+case 2 above**, an accepted pump-class miss like a seek's: the pump cannot
+render the old timeline further ahead than its lead (the live input
+arrives in real time), so a chase longer than about a block cannot be
+hidden by arming a run at the loop start early. Measured with
+`inject-slow-chase` 60 ms at the wrap: every live track silent 2048 - 3072
+frames from the wrap, with no tail (2048, 2048, 3072) as with one (3072,
+3072, 2048; taken back 3072 x 3). The sweep's `departing.*.wrap` and
+`takenback.steady.wrap` cells show that miss with their heavy departing
+member (the restart's 4 s pre-roll at 20x: about 9 pulls in front of the
+old run's queued entries, pump class): a sweep-model limit (§7), not a
+seek the pump failed to make. The sweep's `seek` and `wrap` events still make
 the jump before the request and call `requestReposition()` without a ticket,
 so they gate those fallback paths; the `seekback` event models the product's
 order with a ticket.
@@ -1393,7 +1413,13 @@ ticket.
 - **The sweep's model limits.** (`s7:sweep-model-limits`) The sweep models
   no frozen inputs, pages or spans (playback inv. 37): an arriving root's
   frozen read offsets moving during the job (inv. 29) and what the RT does
-  with frozen material are outside its model.
+  with frozen material are outside its model. Its wrap is a jump with
+no cycle on the clock and no ticket, so it shows a heavy member's chase at
+a wrap as pump-class silence only: `departing.*.wrap` and
+`takenback.steady.wrap` meet the old run's queued entries for about 9 pulls
+(the tail's restart runs before the run switch; `pump.steady.wrap` starves
+instead) - §3.7's case 2, accepted (QBX-543), gated for a cheap chase by
+`live_handback_wrap_staying`.
 - **A departing member with frozen inputs: gate owed, QBX-541.**
   (`s7:gate-owed-departing-frozen-inputs`) A folder's unarmed children under
   a departing member are read with the pump's try-lock, a miss silence and
