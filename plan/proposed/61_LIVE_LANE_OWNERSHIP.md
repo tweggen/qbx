@@ -1475,6 +1475,9 @@ ticket.
   member, so a positional source not pulled in a pre-roll and that parent
   starting as before (playback inv. 24) and the tail's early silence end
   (inv. 22) are not swept, and no qxa asserts them.
+  Its plans carry hand-set lags and alignments (no `computeLatency()`),
+  so any latency the pump reads from a plan must be set by the fixture
+  too: lat's `ownLatency` was missing until QBX-513 (D3, withdrawn).
 - **The sweep's model limits.** (`s7:sweep-model-limits`) The sweep models
   no frozen inputs (but one departing member's pages, read by its tail:
   `frozen.steady.disarm`, QBX-541), pages or spans (playback inv. 37): an arriving root's
@@ -1882,6 +1885,25 @@ job merge.)
   `arriving.cancelled.tooutput` is pinned at P1=0 but keeps D3's P2=1000
   P3=1 like every `arriving.cancelled` cell, and D3 has no ticket, so it is
   not a passing `cell` label.
+  CORRECTION (QBX-513, 2027-01-02): D3 is WITHDRAWN, a fixture artefact,
+  as D1 was the model's. The sweep's plans set lags and alignments by hand
+  and never ran `computeLatency()`, so lat's `ownLatency` was 0 and the
+  pump's pre-roll (playback inv. 24: own + alignDelay) left LatFx's 1000
+  frames out at every reposition; where heavy's chase was on the pump the
+  hole fell in a pump-class block, in the cancelled and forced-timeout
+  cells it counted (P2=1000 P3=1). Measured in the product first:
+  `live_join_cancelled_staying_latent` (main d86966d8, 3/3) has no hole,
+  and the log shows the staying chain pre-rolled over [want - own, want)
+  at the cancelling seek. The fixture now sets lat's `ownLatency`; 25
+  cells re-pinned (P2 and P3 cleared, P4 unchanged), twelve passing: 141
+  cells, 80 pass, 61 fail. NC-22.2 and NC-35.1 become `cell` labels
+  (`departing.inblock.seek.timeout`, `rechased.cancelled.disarm`), and
+  `arriving.cancelled.tooutput` passes. Sabotaged (the pre-roll need
+  without `ownLatency`): the 25 cells measure the old signature again -
+  before the fix the sweep could not see that term at all. A hole at a
+  seek target shorter than one callback (1024 frames) is never heard
+  (the RT adopts the seek run one callback past the target), so the qxa's
+  latency is 4000; at 1000 it passed with the term removed.
 - **Tags, not prose parsing.** The M0 row's "each item gains its sweep cell
   id" was done by `SWEPT` paragraphs, which a checker cannot tie to an
   item; every item now carries `[NC-<inv>.<n>]` and one register row
