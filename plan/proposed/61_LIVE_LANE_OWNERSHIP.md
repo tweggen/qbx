@@ -1284,8 +1284,8 @@ nothing is heard twice; the replay stays.
 *(Added 2027-01-02. The author's decision on QBX-515 (D6): shape (b), a
 hand-back per departing member set, several in flight at once, with a Fable
 review before any code. Revised after review 1 (NOT GREEN, 066e7f3e) and
-review 2 (NOT GREEN, narrowly, f8e024d3); the changes are listed in
-§3.8.12. The rule for this addendum: it EXTENDS the
+review 2 (NOT GREEN, narrowly, f8e024d3); review 3 (364c4a9d) is GREEN
+with text fixes. The changes are listed in §3.8.12. The rule for this addendum: it EXTENDS the
 plan's model - the Departing `twLiveJobMember`, one record with one writer
 (O3/O4), the Tail role in the owner table (O1/O2), M3's hand-in, §3.7's
 seek run - and adds no local mechanism beside it. The new invariant is
@@ -1411,10 +1411,14 @@ pump step, not the backstop.
 - **The commanded end, in this order:**
   1. The monitor marks H `ending` and republishes. The plan's tail entry
      carries `ending = true`; the monitor waits for nothing here. The new
-     hand-back (the fifth) starts in the same publish: its slot is the
-     ending one's only once that one has finished, so for one poll five
-     hand-backs may exist, four of them live, and the record table (eight
-     slots, §3.8.4) always has room.
+     hand-back (the fifth) starts in the same publish. The ending one stays
+     LIVE until it finishes, so at most `kMaxHandBacks` + 1 hand-backs are
+     live, one of them ending, and the record table (eight slots, §3.8.4)
+     always has three non-live slots. A further disarm while one is still
+     ending is HELD: its hand-back starts at the first poll after the ending
+     one finishes, counted `tailCapDeferrals`. The track stays live,
+     rendered by the pump, until then, so it is gapless and only its
+     disarm is late. That needs six disarms inside one page wait.
   2. The pump, at the first block of that plan, plays H's layer ONE more
      block from the tail's buffer with `fadeFrames` of fade-out (the
      run-out fade's shape, counted as `tailCapEnds`, not as a run-out), cancels the tail,
@@ -1425,7 +1429,10 @@ pump step, not the backstop.
   3. The monitor's poll sees `endedAt()` and only then runs
      `completePreRender_(H)` (the members released, H's record and page
      hold written before its bump), and later `finishDisarm(H)` on H's own
-     evidence, as for any H.
+     evidence, as for any H. An H already in the HANDBACK stage (claimed:
+     members released, record and hold written) skips
+     `completePreRender_`; its commanded end only stops its layer, and it
+     finishes on its page as before.
   
   A plan that drops a tail WITHOUT `ending` keeps today's backstop (cancel
   plus the counted adoption wait): the monitor never publishes one for a
@@ -1433,11 +1440,13 @@ pump step, not the backstop.
 - **Which forced finishes share the commanded end.**
   - **The cap: yes.** It is the one mechanism the commanded end was built
     for.
-  - **An arrival: not until QBX-547** [NC-47.1]. An arrival may re-arm a
-    departing member, whose processors must come back from the tail
-    synchronously, before the arm re-owns them. QBX-547 is to move every
-    hand-back the arrival does not re-arm onto the commanded end, and to
-    design the re-armed one.
+  - **An arrival: by QBX-547.** QBX-547 moves every hand-back the
+    arrival does not re-arm onto the commanded end. A re-armed member's
+    processors must come back from its tail synchronously, before the arm
+    re-owns them; QBX-547 designs that case. QBX-547 lands after M-T2 (which
+    builds the pump's commanded end) and before M-T3, on the one hand-back
+    main has then. M-T3 extends its rule to several hand-backs. Until
+    QBX-547, an arrival keeps today's synchronous forced finish.
   - **A transport stop and the four device sites: no, by design.** They
     END THE LANE or stop the output, so every live track ends with it, not
     just a departing one. The sites (slivemonitor.cpp, verified):
@@ -1487,8 +1496,14 @@ pump step, not the backstop.
     ends only the Hs in that state.
 - **The other forced finishes**, each counted per cause. A stop and the
   four sites above finish ALL hand-backs, synchronously and unchanged. An
-  arrival keeps today's synchronous forced finish until QBX-547
-  [NC-47.1].
+  arrival's RE-ARMED hand-back ends by QBX-547's rule.
+- **The 4 s bound** (`kDisarmTailMaxMs`, slivemonitor.h ~127) runs per H
+  from its start. A PENDING H that was never handed in when it expires (a
+  hand-in refused for that long, NC-47.4's chain) is cancelled and handed
+  back at once, counted `tailTimeouts`. Its members were unrendered since
+  the disarm (the pump carried their lines, the worker never had them),
+  so that silence is the first block's `starved`, counted, and their page
+  brings them back. No layer of it was ever played, so nothing steps.
 - **One renderer, evidenced per hand-back.** Today `tailReleasedRenders`
   is a process-wide delta of `liveReleasedRenders()` over one window
   (MON ~1810, ~2447). Under overlap it counts the other H's legitimate
@@ -1555,7 +1570,7 @@ serial (the page-hold records' torn-free protocol):
 - **Slot reuse: never a live slot.** A record is never cleared when its
   hand-back finishes: `live` drops, and the record stays readable. A new
   hand-back takes the OLDEST NON-LIVE slot, never a live one. With at most
-  `kMaxHandBacks` + 1 live (the commanded end's one poll, §3.8.2) there are
+  `kMaxHandBacks` + 1 live, one of them ending (§3.8.2), there are
   always at least three non-live slots, so a finished record survives at
   least three later hand-back starts: today's single cut's "by then every
   entry it covered has long been consumed", with three hand-backs of margin
@@ -1674,6 +1689,10 @@ consumer that mutates. The old `mixStream()` pops entries and claims
 heads (twlivering.cc ~362-364), so it cannot run on the same ring beside
 the new one. The test build therefore keeps a SHADOW RING:
 - the producer commits every entry to both;
+- every monitor CONTROL write is mirrored too: each record write (today's
+  `setDisarmCut`, `setRetake`, `clearRetakes`), each page hold and the
+  run changes go to both rings in the same order, so each consumer judges
+  its entries against the same control state;
 - the old consumer (today's `mixStream()`/`mixStreamSpans()`/
   `departingHeld()`, with its own reader and fade state) claims the shadow
   ring's heads;
@@ -1738,7 +1757,9 @@ every live qxa run on it with none.
   - The pump marks a tail member retired at the adoption of the first plan
     without it (it plays that tail no more).
   - The worker, at its next step boundary, frees the tail's buffer (about
-    1.5 MB) and stops visiting it. It renders no more anyway (Released,
+    1.5 MB) and releases `plan_[i]`, the plan it was handed in with (which
+    holds the tail: dropped, it frees the rest of that plan's memory). It
+    stops visiting the member, which renders no more anyway (Released,
     Cancelled, or Complete and claimed).
   - The small member object stays in its slot. `memberCancel()`,
     `memberReady()` and `memberProgress()` on a retired member touch no
@@ -1794,10 +1815,15 @@ Today's code has two ways to handle step 3, and both break H1:
   bullet. Instead, only THAT part is dropped from the member (the existing
   per-part drop, `join_->dropRechase()`/`dropTrack()`, as
   `twLiveTail::abandonJoin()` does, twlivetail.cc ~106-116). The other
-  tails play on, and the dropped part's track starts over on the pump as
-  the pump-rendered hand-back's member (inv. 24's pre-roll, a pump-class
-  miss, counted). A member with no other tail attached may still be
-  cancelled, as today. Gated in PUMP-2T.
+  tails play on. The pump takes the dropped part's processors only once
+  the join worker has let go of them, DEFERRED as today: the hand-off waits
+  (`tailDeferrals`, twlivepump.cc ~1890-1897) while the worker is inside a
+  block of that member. Then the dropped part's track starts over on the
+  pump, as the pump-rendered hand-back's member, with a synchronous chase.
+  That is the existing accepted exception `s7:join-cancelled` ("its tracks
+  still start over on the pump with a synchronous chase"), now per part,
+  and it is no new limit. A member with no other tail attached may still
+  be cancelled, as today. Gated in PUMP-2T.
 - **Stale TAIL(k) marks.** A part marked `TAIL(k)` whose slot k is reused
   by a NEW tail in the same adoption would read as "has" at the pointer
   compare (twlivepump.cc ~3318). So every mark of a slot whose tail changed
@@ -1839,8 +1865,9 @@ Today's code has two ways to handle step 3, and both break H1:
 > The other forced finishes are named and counted per cause. They end
 > synchronously: a transport stop and the four device sites (the output
 > device, the input re-open while stopped, a render suspend, a project
-> change), which end the lane or stop the output for every live track; and
-> an arrival until QBX-547 [NC-47.1].
+> change), which end the lane or stop the output for every live track. An
+> arrival ends only the hand-back it re-arms, by QBX-547's rule; every
+> other hand-back takes the commanded end.
 
 **Amended in the milestone named:**
 - **Inv. 22** (M-T3): "one tail per hand-back" now reads per hand-back
@@ -1874,12 +1901,21 @@ Today's code has two ways to handle step 3, and both break H1:
 22-47". Rows:
 
     NC-36.1   cell departing.posted.disarm                     - a second disarm inside a running tail (was failing ... QBX-515; flipped with the cell, or check_not_covered fails a failing label over a passing cell, §8 M8)
-    NC-47.1   failing departing.posted.arm QBX-547             - an arrival while hand-backs are in flight force-finishes them
     NC-47.3   s7 caps                                          - a fifth take-back of one hand-back inside one re-freeze evicts its oldest window (counted)
     NC-47.4   s7 caps                                          - the 65th hand-back of one unbroken overlap chain stays Pending until the chain breaks (counted)
 
 The cap's fade (NC-47.2 in the first draft) is no longer an NC item: it
 is inv. 47's stated limit, gated by a cell.
+
+**NC-47.1 (the arrival) lands in M-T3 too.** `tools/check_not_covered.py`
+resolves a row only against an `[NC-<inv>.<n>]` tag inside invs.
+22-`LAST_INV` (today 46), so no NC-47 row can exist before inv. 47's text
+does. Until then the arrival's defect is tracked by the failing
+`departing.*.arm` and `released.steady.arm` pins (D6's arm half, with
+their baseline comment naming QBX-547), which QBX-547 flips. In M-T3 the
+row reads `NC-47.1 failing departing.posted.arm QBX-547` if that cell
+still fails then, and `cell departing.posted.arm` if QBX-547 has flipped
+it (the expected order).
 
 #### 3.8.7 The sweep model
 
@@ -2045,9 +2081,9 @@ deterministically):
 | | Scope | Behaviour | Size |
 |---|---|---|---|
 | **M-T1** | The RT: hand-back records (slot reuse, torn snapshot, non-live primes), `held()`, the layer storage, and every reader on them - the gate, the cut (compat whole-gating), inv. 32's span edges, both engine seams (`setLiveSeams`, compat newest window), the per-record fade states. The sweep's `Sim::frozen()` uses `held()`. The monitor writes one record where it writes the cut, arm window and retakes today, with the probed key. The shadow-ring differential build. Units RING-2L, RING-RETAKE, RING-CUT (compat half), SPANS-2L, SEAM-2R, RECORD-REUSE. Inv. 32 amended. | Bit-identical (O5), by the differential build and every pinned cell. | ~1500-2500 |
-| **M-T2** | The plan's `tails`; the pump's `tails_[]` (the 24 scalars), `decideTail` per tail, `restartTailOnPump`/`anticipateWrap`/`renderLiveTrack` per tail, `carries_`/`skipMasked` per tail, `adoptJoin` with (member, entry, tail), the tail job as a hand-in job with retirement, records per tail, and the per-seek restart count. The monitor still makes ONE hand-back. Units PUMP-2T, JOB-RETIRE. Invs. 29, 35, 36, 38 amended; the check_live_ownership re-pin. | Bit-identical (O5): two tails only in the units. | ~2000-3000 (M3's growth: 400-800 -> 2000-3000 - the same structure) |
-| **QBX-547** | An arrival while hand-backs are in flight takes back only a re-armed one and leaves the rest running. | Before M-T3; flips `departing.*.arm`, `released.steady.arm`. | its own ticket |
-| **M-T3** | The monitor's `handBacks_`, the forced finish removed, `gone(H)`, the cap's commanded end (the plan's `ending`, the pump's faded last block and `endedAt()`, the monitor's order) with `set-live-max-handbacks` and the qxa's (X), the per-cause and per-hand-back counters, a pump-rendered H on its own record, rest-gating and the general seam (the compat switch removed; RING-CUT's other half, SEAM-WIN), the sweep's `HandBack` model and the new cells, the qxa's asserts and (T)/(W) seams, inv. 47, invs. 22/31/34 and shell inv. 97 amended, the NC register (NC-36.1 flipped to `cell`, NC-47.1 naming QBX-547, NC-47.3, NC-47.4, the header). | **Behaviour change**: the D6 disarm cells flip; new cells pinned. | ~1500-2300 |
+| **M-T2** | The plan's `tails`; the pump's COMMANDED-END STEP (the plan's `ending` flag, the faded last block, `endedAt()`; PUMP-2T's `ending` case), which is bit-identical because no monitor sets `ending` yet; the pump's `tails_[]` (the 24 scalars), `decideTail` per tail, `restartTailOnPump`/`anticipateWrap`/`renderLiveTrack` per tail, `carries_`/`skipMasked` per tail, `adoptJoin` with (member, entry, tail), the tail job as a hand-in job with retirement, records per tail, and the per-seek restart count. The monitor still makes ONE hand-back. Units PUMP-2T, JOB-RETIRE. Invs. 29, 35, 36, 38 amended; the check_live_ownership re-pin. | Bit-identical (O5): two tails only in the units. | ~2000-3000 (M3's growth: 400-800 -> 2000-3000 - the same structure) |
+| **QBX-547** | An arrival moves every hand-back it does not re-arm onto the commanded end (M-T2's pump step); the re-armed one is designed there. On main's one hand-back. | After M-T2, before M-T3; flips `departing.*.arm`, `released.steady.arm`. | its own ticket |
+| **M-T3** | The monitor's `handBacks_`, the forced finish removed, `gone(H)`, the cap's commanded end on the monitor's side (its order over M-T2's pump step; `tailCapDeferrals`) with `set-live-max-handbacks` and the qxa's (X), QBX-547's arrival rule extended to several hand-backs, the per-cause and per-hand-back counters, a pump-rendered H on its own record, rest-gating and the general seam (the compat switch removed; RING-CUT's other half, SEAM-WIN), the sweep's `HandBack` model and the new cells, the qxa's asserts and (T)/(W) seams, inv. 47, invs. 22/31/34 and shell inv. 97 amended, the NC register (NC-36.1 flipped to `cell`, NC-47.1 labelled by QBX-547's outcome, NC-47.3, NC-47.4, the header, `LAST_INV` 47 in check_not_covered). | **Behaviour change**: the D6 disarm cells flip; new cells pinned. | ~1500-2300 |
 
 In order, one ticket each. QBX-515 closes with M-T3. The total is about
 5000-7800 lines, tests included. The first draft's 2700-3900 left out the
@@ -2068,7 +2104,9 @@ proof.
 3. **Restart all tails on the pump at a seek** (Q3, the review's
    recommendation, adopted): counted per seek, worst case four 4 s
    pre-rolls (§3.8.5).
-4. **An arrival** (Q4, the author): QBX-547, before M-T3 [NC-47.1].
+4. **An arrival** (Q4, the author): QBX-547, after M-T2 and before M-T3,
+   moves every hand-back the arrival does not re-arm onto the commanded
+   end (NC-47.1 in M-T3).
 
 #### 3.8.11 Limits (no gate)
 
@@ -2165,6 +2203,30 @@ proof.
   - N4: the shadow-ring differential build.
   - N5: RING-CUT is in M-T1's list.
   - N6: sizes (M-T1 ~1500-2500, M-T3 ~1500-2300, total ~5000-7800).
+
+**Review 3** (364c4a9d, GREEN with text fixes):
+- **R1.**
+  - The pump's commanded-end step is in M-T2, bit-identical there because
+    no monitor sets `ending`.
+  - QBX-547 has one description: it moves every hand-back the arrival does
+    not re-arm onto the commanded end, after M-T2 and before M-T3, and
+    M-T3 extends it to several hand-backs.
+  - NC-47.1 lands in M-T3 with inv. 47, because check_not_covered resolves
+    rows only against tags in the invariants. Until then the failing arm
+    pins carry the defect, and QBX-547 flips them.
+  - Inv. 47's arrival sentence states the rule, not the ticket's timing.
+- **R2.** The per-part drop waits for the join worker to let go (deferred
+  as today, `tailDeferrals`). Its outcome is the existing
+  `s7:join-cancelled` exception, per part.
+- **R3.**
+  - A Handback-stage H skips `completePreRender_` at its commanded end.
+  - One live count: at most `kMaxHandBacks` + 1 live, one of them ending,
+    and a further disarm is held until the ending one finishes
+    (`tailCapDeferrals`).
+  - `plan_[i]` is released at retirement.
+  - The shadow ring mirrors the monitor's control writes.
+  - `kDisarmTailMaxMs` cancels a never-handed-in Pending H and hands it
+    back at once, counted.
 
 ---
 
