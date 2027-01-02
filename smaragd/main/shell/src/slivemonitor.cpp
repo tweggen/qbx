@@ -3785,18 +3785,24 @@ QString SLiveMonitor::describe() const
     // its re-chase overrides as of the pump's last wake, the transfers it
     // mirrored (cumulative, this lane's pump), and its disagreements with
     // the masks (0 is the rule; every qxa case asserts the process total).
+    // QBX-546 (playback inv. 29, O1): ownerConflicts= is the TWO-RENDERER
+    // count (the pump's ownerPredicateConflicts()) - checks at which a
+    // processor a live join member still holds sat on a track the pump
+    // renders (a cancelled member's processor on the output track). 0 is
+    // the rule (live_join_cancelled_to_master).
     if( pump_ )
         s += QStringLiteral( " owners=pump:%1/join:%2/tail:%3/freeze:%4/overrides:%5"
-                             " transfers=%6 ownerShadow=%7" )
+                             " transfers=%6 ownerShadow=%7 ownerConflicts=%8" )
                  .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Pump ) )
                  .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Join ) )
                  .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Tail ) )
                  .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Freeze ) )
                  .arg( (qulonglong) pump_->ownerOverrides() )
                  .arg( (qulonglong) pump_->ownerTransfers() )
-                 .arg( (qulonglong) pump_->ownerShadowDisagreements() );
+                 .arg( (qulonglong) pump_->ownerShadowDisagreements() )
+                 .arg( (qulonglong) pump_->ownerPredicateConflicts() );
     else
-        s += QStringLiteral( " owners=none transfers=0 ownerShadow=0" );
+        s += QStringLiteral( " owners=none transfers=0 ownerShadow=0 ownerConflicts=0" );
     // APPENDED (QBX-529): the input bridge's device wakes and
     // timeouts, the live pull's prime (pulls it refused, primes completed),
     // and the process-wide count of the file input's late-block test seam.
@@ -3859,6 +3865,11 @@ QString SLiveMonitor::describe() const
     s += QStringLiteral( " tailAdoptWaits=%1 tailAdoptWaitExpiries=%2" )
              .arg( (qulonglong)( pump_ ? pump_->tailAdoptWaits() : 0 ) )
              .arg( (qulonglong)( pump_ ? pump_->tailAdoptWaitExpiries() : 0 ) );
+    // APPENDED (QBX-546, playback inv. 29, plan 61 O1/O2): plans whose
+    // adoption WAITED for a cancelled join member's worker, because they put
+    // one of its processors on a track the pump renders (the output track).
+    s += QStringLiteral( " joinAdoptWaits=%1" )
+             .arg( (qulonglong)( pump_ ? pump_->joinAdoptWaits() : 0 ) );
     return s;
 }
 

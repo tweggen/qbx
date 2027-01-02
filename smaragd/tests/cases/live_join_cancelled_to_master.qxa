@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-546 (playback inv. 29, plan 61 O1/O2; NC-29.7): AN EFFECT OF A
+  SEEK-CANCELLED JOIN MEMBER MOVED ONTO THE MASTER LANE WHILE THE JOIN WORKER
+  IS STILL INSIDE ITS LAST BLOCK has one renderer.
+
+  Fold (0, a folder carrying a test gain at 1.0) holds Arr (0,0, a test
+  sine A4 hard right); Stay (1) is a test sine E4 hard left. The master
+  carries a test gain at 1.0 (a Closure), so the master node is the plan's
+  output track before and after the move. Played from 0: Stay armed at 1 s
+  (the lane opens). At 2 s Arr is armed with its chase made slow
+  (inject-slow-chase 2500 ms): Fold and Arr ARRIVE on the join worker,
+  which sleeps in Arr's chase. 300 ms later a seek (set-locator while
+  playing) cancels the member, its worker still inside that block. 200 ms
+  after the seek, move-plugin takes Fold's gain (the same slot object, the
+  same processor) onto the master lane: the new plan puts the cancelled
+  member's processor on the output track. (The effect is the FOLDER's: a
+  move off Arr itself blocks the main thread on Arr's instrument lock,
+  STrack::syncInstrumentSlot, until the chase ends - plan 61 s7
+  main-thread-holders - so the move would land only at the block's end.)
+
+  MEASURED ON MAIN 7299c476 (describe()'s ownerConflicts=, the pump's
+  two-renderer count): 13/16/19 with the move off Arr (3/3), about 1900
+  with this construction; the gain rendered by both parties at two
+  positions ("non-sequential page ... resetting plugin state"). With
+  QBX-546 the plan's adoption waits until the worker lets go
+  (joinAdoptWaits=1): ownerConflicts=0, and Stay never goes without.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_join_cancelled_to_master">
+  <setup project="new"/>
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false" restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="23040" name="ArrNotes"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="23040" name="StayNotes"/>
+    <add-note clip="1,0" tick="480" dur="19200" key="69" velocity="100" channel="0"/>
+    <add-note clip="2,0" tick="480" dur="19200" key="64" velocity="100" channel="0"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Arr"/>
+    <set-track-name trackPath="1" name="Stay"/>
+    <set-track-pan trackPath="0,0" pan="1"/>
+    <set-track-pan trackPath="1" pan="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.gain" name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="1.0"/>
+    <insert-plugin trackPath="0,0" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="$master" slotIndex="0" format="clap" uid="tw.test.clap.gain" name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="$master" slotIndex="0" paramId="0" value="1.0"/>
+    <set-track-input trackPath="0,0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,0" mode="on"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <inject-slow-chase ms="2500" count="1"/>
+    <arm-track trackPath="0,0" armed="1"/>
+    <wait-ms ms="300"/>
+    <set-locator position="240000"/>
+    <wait-ms ms="200"/>
+    <move-plugin trackPath="0" slotIndex="0" destTrack="$master" destIndex="-1"/>
+    <wait-ms ms="3500"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <assert-frozen-lane minJoins="1"/>
+    <assert-frozen-lane maxJoinCancels="0" expectReject="true"/>
+    <assert-input-meter trackPath="1" contains=" ownerConflicts=0 "/>
+    <assert-input-meter trackPath="1" contains=" joinAdoptWaits=0" expectReject="true"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="join_cancelled_to_master.wav" minFrames="280000"/>
+    <!-- Stay (left) never goes without while the plan waits: the pump
+         renders the plan it holds. -->
+    <assert-audio-continuity filename="join_cancelled_to_master.wav" channel="0"
+                             startFrame="72000" frameCount="200000"
+                             maxGapFrames="1024" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

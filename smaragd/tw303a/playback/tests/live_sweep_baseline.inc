@@ -113,6 +113,19 @@
 //     and its reads past the last frozen page are silence in its record and
 //     counted on the tail (frozenMisses()). Both pass; each holds its own
 //     check beside the pin. 140 cells, 68 pass, 72 fail.
+//  QBX-546 (playback inv. 29, plan 61 O1/O2; NC-29.7): ONE NEW CELL, no
+//     other cell moved. `arriving.cancelled.tooutput`: heavy's pass-through
+//     EFFECT (a processor of the arriving member) moved onto the output
+//     track by a kept republish while the seek-cancelled member's worker is
+//     still inside its last block, the pump rendering four blocks meanwhile.
+//     Measured on main 7299c476 (the fix reverted): P1=4 (the pump renders
+//     the effect on the output track, then the worker at its old position;
+//     the pump's ownerPredicateConflicts() 5). Now the plan's adoption WAITS
+//     for the worker (joinAdoptWaits()), its kept reposition with it: P1=0,
+//     conflicts=0 - pinned at D3's P2=1000 P3=1, as every arriving.cancelled
+//     cell (D3 has no ticket, so the cell is not a passing pin). Sabotaged
+//     (the wait removed): P1=4, this cell alone. 141 cells, 68 pass, 73
+//     fail.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -163,6 +176,7 @@
     { "arriving.complete.wrap", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
     { "arriving.reopened.wrap", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
     { "arriving.cancelled.wrap", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
+    { "arriving.cancelled.tooutput", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },   // QBX-546: P1=4 on main; D3 stays
     { "rechased.posted.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.inblock.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },

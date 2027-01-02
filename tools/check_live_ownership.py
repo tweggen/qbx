@@ -67,8 +67,10 @@ PINNED = {
     # membership (6). 19 since QBX-501 (plan 61 M3): maskCancelled_()'s two
     # skips of a departing track (2: a cancelled member's tracks are masked,
     # and its re-chases substituted, only where the pump would render them -
-    # a departing one is the tail's).
-    "isTailMember": 19,
+    # a departing one is the tail's). 20 since QBX-546: cancelledOnPumpTrack_()'s
+    # skip of a departing track (membership: the tail's hand-off waits for
+    # the join worker itself, so such a track never makes an adoption wait).
+    "isTailMember": 20,
     # 6: the flux's job block; the hand-back's line carry and post-fade (3);
     # the owner mirror and the shadow check (2).
     "isJobMember": 6,
@@ -76,8 +78,10 @@ PINNED = {
     # 61 M3, lowered from 3: the moved-mapping scan's skip of a job
     # cancelled at the adoption is gone - that state is explicit now, the
     # cancelled member's tracks masked by maskCancelled_() and Job-owned in
-    # the table until its worker lets go.)
-    "isJobProcessor_": 2,
+    # the table until its worker lets go.) 1 since QBX-546: the shadow
+    # check's conflict counter asks jobMayRender_() (a member whose worker may
+    # still render the processor), so only the definition is left.
+    "isJobProcessor_": 1,
 }
 
 

@@ -1460,21 +1460,15 @@ ticket.
   chosen triples and their continuous threaded run under load are QBX-536.
 - **The job's capacity and combine limits.** (`s7:capacity-and-combine`) A
   member whose combine source is half parted is not combined;
-  one member at a time attaches to a tail; a cancelled member's processor
-  that lands on the plan's output track is not masked; a combined member
+  one member at a time attaches to a tail; a combined member
   renders all its tracks in one step, so a heavy one can give up its bound
   where two members would not (playback inv. 29). (An arrival when the join
   worker's job holds 16 members stays on the pump, `full()`: swept since
-  QBX-541, `full.steady.arm`.) QBX-541 measured the unmasked cancelled
-  processor in a sweep cell it did not pin: heavy's EFFECT moved onto the
-  output track (in the product, move-plugin onto the master lane; an
-  instrument may not go there) by a republish while the cancelled member's
-  worker is still inside its last block, the pump rendering blocks
-  meanwhile, is rendered by the pump there and then by the worker at its
-  old position - P1=4, two renderers. Reported to the author, not
-  confirmed at product level (no product counter shows it: the pump's
-  `ownerPredicateConflicts()`, 5 in that cell, is not in describe()); its
-  gate and its fix are not placed yet.
+  QBX-541, `full.steady.arm`. A cancelled member's processor that lands on
+  the plan's output track, found by QBX-541's sweep cell, was confirmed in
+  the product and fixed by QBX-546 - the plan's adoption waits for the
+  worker - and is gated by `live_join_cancelled_to_master`; it is no longer
+  an entry here.)
 - **The sweep fixture's limits.** (`s7:sweep-fixture-limits`) The fixture
   has no positional source (the metronome), no parent left out of a
   pre-roll set beside a staying child, and no generator-free departing
@@ -1878,6 +1872,16 @@ job merge.)
   inv. 29's NC-29.4 (`full()`) is the cell `full.steady.arm`. NC-29.7 (the
   unmasked cancelled processor on the output track) stays with
   `s7:capacity-and-combine`: its sweep cell shows two renderers (§7).
+  CORRECTION (QBX-546, 2027-01-02): NC-29.7 leaves
+  `s7:capacity-and-combine`. Confirmed in the product first (describe()'s
+  `ownerConflicts=` 13-19 on main 7299c476, 3/3), then fixed per O1/O2: a
+  plan that puts a cancelled member's processor on a track the pump renders
+  and the member's mask cannot take (the output track) WAITS to be adopted
+  until the member's worker lets go, its kept reposition with it (playback
+  inv. 29). Its label is `qxa live_join_cancelled_to_master`: the sweep cell
+  `arriving.cancelled.tooutput` is pinned at P1=0 but keeps D3's P2=1000
+  P3=1 like every `arriving.cancelled` cell, and D3 has no ticket, so it is
+  not a passing `cell` label.
 - **Tags, not prose parsing.** The M0 row's "each item gains its sweep cell
   id" was done by `SWEPT` paragraphs, which a checker cannot tie to an
   item; every item now carries `[NC-<inv>.<n>]` and one register row
