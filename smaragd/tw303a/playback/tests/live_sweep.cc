@@ -106,7 +106,7 @@ const char *const kChanName[kCh] = { "stay", "heavy", "lat", "kid" };
 enum Ctx { kPump, kArriving, kRechased, kDeparting, kReleased, kTakenBack, kFull, kFrozen, kCtxN };
 enum Phase { kSteady, kPosted, kInBlock, kComplete, kReopened, kCancelled, kPhaseN };
 enum Ev { kArm, kDisarm, kLagGrow, kLagShrink, kAlignGrow, kAlignShrink, kSeek, kWrap,
-          kShrinkGrow, kSeekAlignGrow, kSeekBack, kEvN };
+          kShrinkGrow, kSeekAlignGrow, kSeekBack, kToOutput, kEvN };
 
 const char *const kCtxName[kCtxN]     = { "pump", "arriving", "rechased", "departing",
                                           "released", "takenback", "full", "frozen" };
@@ -114,7 +114,8 @@ const char *const kPhaseName[kPhaseN] = { "steady", "posted", "inblock", "comple
                                           "reopened", "cancelled" };
 const char *const kEvName[kEvN]       = { "arm", "disarm", "laggrow", "lagshrink",
                                           "aligngrow", "alignshrink", "seek", "wrap",
-                                          "shrinkgrow", "seekaligngrow", "seekback" };
+                                          "shrinkgrow", "seekaligngrow", "seekback",
+                                          "tooutput" };
 
 struct CellSpec {
     Ctx   ctx;
@@ -149,6 +150,10 @@ bool applies( Ctx c, Ev e )
     // QBX-541 (playback inv. 22): the departing member carries frozen inputs
     // - the disarm is the event that hands it to the tail.
     if( c == kFrozen ) return e == kDisarm;
+    // QBX-541 (playback inv. 29, NC-29.7): a plan that puts a CANCELLED
+    // member's processor on the output track (cellsOf(): the cancelled
+    // phase alone).
+    if( e == kToOutput ) return c == kArriving;
     // The shrink-then-grow cell is a re-chase's (§3.2, A5, M4b).
     if( e == kShrinkGrow ) return c == kRechased;
     // QBX-509: a seek, then an alignDelay grow of G within G frames (the
@@ -168,6 +173,7 @@ std::vector<CellSpec> cellsOf( Ctx c, Ev e )
     std::vector<CellSpec> v;
     if( !applies( c, e ) ) return v;
     for( Phase p : phasesOf( c ) ) {
+        if( e == kToOutput && p != kCancelled ) continue;
         v.push_back( { c, p, e, false } );
         // The pump's restart of a tail at a seek or a wrap, taken from a
         // worker inside its block, with the wait forced onto its timeout
@@ -635,7 +641,7 @@ struct Shape {
     // QBX-541: the extra untapped tracks x0..x<extras-1> (the full context),
     // heavy reading a frozen input (the frozen context).
     int           extras = 0;
-    bool          heavyFrozen = false;
+    bool          heavyFrozen = false, heavyOnOut = false;
 };
 
 enum Owner { oNone = 0, oPump, oJoin, oTail, oFreeze };
@@ -779,6 +785,7 @@ private:
     std::uint64_t fullJobs_ = 0, fullHandIns_ = 0, fullClaims_ = 0;
     int           fullMembers_ = -1;
     std::shared_ptr<FrozenTag>  frozen_;
+    int                         heavyFx_ = -1;   // the tooutput cell's effect on heavy
     std::shared_ptr<twLiveTail> lastTail_;
 };
 
@@ -848,6 +855,16 @@ Rig::Rig( tw303aEnvironment &env, const CellSpec &spec )
             procs_.push_back( Proc{ kX[x], slot, *slotp, -1, false } );
         }
     }
+    if( spec.ev == kToOutput ) {
+        // heavy carries a pass-through EFFECT after its generator, a
+        // processor of its arriving member that the event moves.
+        auto fx = std::make_shared<twPluginSlotProcessor>(
+            env_, []() -> std::unique_ptr<twPlugin> { return std::unique_ptr<twPlugin>( new LatFx( 0 ) ); },
+            twPluginIoLayout{ kCh, kCh } );
+        fx->setChannelCount( kCh );
+        heavyFx_ = (int)procs_.size();
+        procs_.push_back( Proc{ "heavyfx", fx, nullptr, cHeavy, false } );
+    }
     if( spec.ctx == kFrozen ) {
         // QBX-541: heavy plays its FROZEN INPUT (an unarmed child's pages)
         // and no note of its own; it stays a generator, so its tail ends at
@@ -889,6 +906,9 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         twLiveTrackPlan t = track( "heavy", 12 );
         t.inserts.push_back( procs_[1].slot ); t.insertLin.push_back( s.heavyLag );
         t.alignDelay = s.heavyAlign;
+        if( heavyFx_ >= 0 && !s.heavyOnOut ) {
+            t.inserts.push_back( procs_[(std::size_t)heavyFx_].slot ); t.insertLin.push_back( s.heavyLag );
+        }
         if( s.heavyFrozen && frozen_ ) {
             // Read at pos - lag, so the material lands at the generator's
             // own offset (lag + alignDelay) at the output: the frozen copy
@@ -928,6 +948,11 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         plan->tracks.push_back( std::move( t ) );
     }
     twLiveTrackPlan out = track( "out", 16 );
+    if( s.heavyIn && s.heavyOnOut && heavyFx_ >= 0 ) {
+        // heavy's effect on the OUTPUT track (move-plugin onto the master
+        // lane's chain in the product; an instrument may not go there).
+        out.inserts.push_back( procs_[(std::size_t)heavyFx_].slot ); out.insertLin.push_back( 0 );
+    }
     const int outIdx = (int)plan->tracks.size();
     for( int k : outKids ) {
         plan->tracks[(std::size_t)k].parent = outIdx;
@@ -1200,6 +1225,12 @@ void Rig::applyEvent( Ev e )
         pump_->requestSeekTo( (offset_t)pendingBackTo_, backTicket_ );
         pendingBackBy_   = 437;
         pumpWakesAtBack_ = pumpWakes_;
+        break;
+    case kToOutput:
+        // the republish that moves heavy's effect - a cancelled member's
+        // processor - onto the OUTPUT track, the run kept.
+        s.heavyOnOut = true;
+        publishShape( s, true );
         break;
     default: break;
     }
@@ -1489,6 +1520,14 @@ void Rig::wakeBody()
     }
     secondEvent();
     party( twLiveRole::Pump, [&] { return pump_->renderOneBlock(); } );
+    if( spec_.ev == kToOutput ) {
+        // the worker's last block is a LONG one (a heavy chase): the device
+        // plays on and the pump renders its blocks meanwhile.
+        for( int k = 0; k < 4; ++k ) {
+            sim_.advance( (double)kBlock );
+            party( twLiveRole::Pump, [&] { return pump_->renderOneBlock(); } );
+        }
+    }
 }
 
 // At every boundary between two parties' steps: the phase triggers, the

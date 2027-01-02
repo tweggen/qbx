@@ -1386,6 +1386,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # track's alignment line keeps its history at delay 0 too,
                   # so a grow (0 -> N, N -> M) is no silent run.
                   live_arrival_top_second_arm
+                  # QBX-546 (playback inv. 29, O1): a seek-cancelled member's
+                  # effect moved onto the master lane while the join worker
+                  # is still inside its last block has one renderer.
+                  live_join_cancelled_to_master
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

@@ -674,12 +674,12 @@ bool LiveGraphPump::renderOneBlock_()
 
     // --- adopt a new plan --------------------------------------------------
     const std::uint64_t gen = planGen_.load( std::memory_order_acquire );
-    if( gen != heldGen_ ) {
-        std::shared_ptr<const twLivePlan> next;
-        {
-            std::lock_guard<std::mutex> lock( planMutex_ );
-            next = plan_;
-        }
+    // QBX-546: a plan that would put a cancelled join member's processor on
+    // a track the pump renders waits (adoptionWaits_() read it already).
+    adoptWaiting_ = gen != heldGen_ && adoptionWaits_( gen );
+    if( gen != heldGen_ && !adoptWaiting_ ) {
+        std::shared_ptr<const twLivePlan> next = std::move( adoptWaitPlan_ );
+        adoptWaitGen_ = 0;
         // The OLD plan dies HERE, at the top of a block, with nothing of it in
         // flight — which is what "released after the pump's next block" means.
         // Proposal 60 M10: but not before its delay lines have handed their
@@ -916,8 +916,12 @@ bool LiveGraphPump::renderOneBlock_()
     // QBX-436: a PLAN reposition (requestPlanReposition) is a forced one that
     // may keep the queued run - only when nothing stronger is asked for.
     const bool strongForced = repositionReq_.load( std::memory_order_acquire );
+    // QBX-546: a kept reposition belongs to the plan it was published with
+    // (setPlan()): while that plan's adoption waits it waits too, so it is
+    // never applied to the plan held instead (where it would, e.g., decide a
+    // join over the cancelled member's tracks the waiting plan moved).
     const bool forced = strongForced ||
-                        planRepositionReq_.load( std::memory_order_acquire );
+                        ( !adoptWaiting_ && planRepositionReq_.load( std::memory_order_acquire ) );
     bool     keepRun = false;
     // QBX-460: the reposition was applied already (the join's decision).
     bool     applied = false;
@@ -2999,7 +3003,7 @@ void LiveGraphPump::maskCancelled_( std::size_t i )
     const std::size_t n = plan.tracks.size();
     const std::vector<const audio::twPluginSlotProcessor *> &procs = M.join->processors();
     for( std::size_t ti = 0; ti < n; ++ti ) {
-        if( (int)ti == plan.outputTrack || plan.isTailMember( (int)ti ) ) continue;
+        if( !cancelledMaskable_( plan, ti ) || plan.isTailMember( (int)ti ) ) continue;
         if( rs_.joinMask[ti] && joinOf_[ti] != (int)i ) continue;
         bool holds = false;
         for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
@@ -3035,6 +3039,69 @@ void LiveGraphPump::maskCancelled_( std::size_t i )
                 }
         }
     }
+}
+
+// QBX-546 (playback inv. 29, plan 61 O1/O2): A CANCELLED MEMBER KEEPS ITS
+// PROCESSORS UNTIL ITS WORKER LETS GO. maskCancelled_() gives the member
+// every track of a new plan that holds one of them - but not the output
+// track (masking it would silence the whole lane) nor a departing one (the
+// tail's hand-off waits for the worker itself, decideTail()). A plan that
+// puts such a processor on the output track (move-plugin of an arriving
+// track's effect onto the master lane, inside the seek-cancelled member's
+// last block) would have the pump render it beside the worker: such a
+// plan's ADOPTION WAITS, and the kept reposition published with it waits
+// too. The pump keeps rendering the plan it holds (where the member's tracks
+// stay masked, silent) and adopts the new one at the first wake after the
+// worker has let go, as it would have adopted it at once: the member masked
+// there, then released by joinBlockAt() in the same wake, or its tracks
+// taken over by the kept reposition's arrival (joinTakeOvers()). Bounded by
+// the worker's one block; counted once per plan (joinAdoptWaits()).
+bool LiveGraphPump::cancelledOnPumpTrack_( std::size_t i, const twLivePlan &plan ) const
+{
+    const JoinMember &M = jm_[i];
+    if( !M.live() || !M.cancelled ) return false;
+    const std::vector<const audio::twPluginSlotProcessor *> &procs = M.join->processors();
+    for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+        if( cancelledMaskable_( plan, ti ) || plan.isTailMember( (int)ti ) ) continue;
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+            if( sp && !memberTaken_( i, sp.get() ) &&
+                std::find( procs.begin(), procs.end(), sp.get() ) != procs.end() )
+                return true;
+    }
+    return false;
+}
+
+bool LiveGraphPump::adoptionWaits_( std::uint64_t gen )
+{
+    // The published plan, read once per generation (the plan mutex stays off
+    // the hot path while a plan waits); one that waited and was superseded
+    // is retired, never freed here.
+    if( !adoptWaitPlan_ || adoptWaitGen_ != gen ) {
+        retirePlan( std::move( adoptWaitPlan_ ) );
+        {
+            std::lock_guard<std::mutex> lock( planMutex_ );
+            adoptWaitPlan_ = plan_;
+        }
+        adoptWaitGen_     = gen;
+        adoptWaitCounted_ = false;
+    }
+    if( !held_ || !adoptWaitPlan_ || !joinLive_() ) return false;
+    bool wait = false;
+    for( std::size_t i = 0; i < kJoinMembers; ++i ) {
+        if( !cancelledOnPumpTrack_( i, *adoptWaitPlan_ ) ) continue;
+        // Its worker let go: the plan is adopted as any other (the member
+        // masked there, a kept reposition's arrival may take its tracks
+        // over), and the member is released by joinBlockAt() in this wake.
+        if( jm_[i].join->idle() ) continue;
+        wait = true;
+    }
+    if( wait && !adoptWaitCounted_ ) {
+        adoptWaitCounted_ = true;
+        joinAdoptWaits_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGD( "playback", "[live] join: a plan puts a cancelled member's processor on the "
+                 "output track; its adoption waits until the join worker lets go" );
+    }
+    return wait;
 }
 
 void LiveGraphPump::adoptMember_( std::size_t i, int &tailClaimer, bool tailFree )
@@ -3410,6 +3477,16 @@ bool LiveGraphPump::jobPartOnPump_( std::size_t i ) const
         }
     }
     return false;
+}
+
+// QBX-546: `p` is a processor of a live member whose worker may still render
+// it: a running member, or a cancelled one not idle yet (inside its last
+// block). The shadow check's two-renderer count reads it.
+bool LiveGraphPump::jobMayRender_( const audio::twPluginSlotProcessor *p ) const
+{
+    int m = rechaseMemberOf_( p );
+    if( m < 0 ) m = procMemberOf_( p );
+    return m >= 0 && !jm_[(std::size_t)m].join->idle();
 }
 
 // Membership: `p` is a processor of a live member (an insert of one of its
@@ -4112,7 +4189,11 @@ void LiveGraphPump::shadowCheck_()
                 // Membership and the table disagreeing in the way the check
                 // tolerates: the track is the pump's, but the processor is
                 // one of the live job's (a job cancelled at an adoption).
-                if( joinLive && vi.owner == twLiveOwner::Pump && isJobProcessor_( sp.get() ) )
+                // QBX-546: only while that member's worker may still render
+                // it - a cancelled member whose worker has let go (idle, its
+                // release due in this wake's joinBlockAt()) is not a second
+                // renderer.
+                if( joinLive && vi.owner == twLiveOwner::Pump && jobMayRender_( sp.get() ) )
                     ownerConflicts_.fetch_add( 1, std::memory_order_relaxed );
             }
         }

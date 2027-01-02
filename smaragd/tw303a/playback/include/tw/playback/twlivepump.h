@@ -457,6 +457,14 @@ public:
     /// (inside a block of the cancelled job): the tail is handed off at a
     /// later wake, once the worker has let go - never two renderers (inv. 35).
     std::uint64_t tailDeferrals() const { return tailDeferrals_.load( std::memory_order_relaxed ); }
+    /// QBX-546 (playback inv. 29, plan 61 O1/O2): plans whose ADOPTION WAITED
+    /// because they map a processor of a CANCELLED join member (its worker
+    /// possibly still inside its last block) onto a track the pump renders
+    /// and the member's mask cannot take (the output track): the pump keeps
+    /// rendering the plan it holds and adopts that plan at the first wake
+    /// after the worker has let go - never two renderers. Counted once per
+    /// plan that waited.
+    std::uint64_t joinAdoptWaits() const { return joinAdoptWaits_.load( std::memory_order_relaxed ); }
     /// QBX-488 (playback inv. 36): a DISARM WHILE THE JOIN WORKER STILL
     /// RENDERS PART OF THE DEPARTING TRACK (a re-chase, or the track's own
     /// arrival) hands the job's buffer to the tail instead of cancelling it:
@@ -556,7 +564,10 @@ public:
     static std::uint64_t ownerIdentityDuplicatesTotal();
     // Checks at which the pump renders a processor the join job holds (it is
     // in twLiveJoin::processors()) on a track neither masked nor the join's:
-    // the masks' own predicates disagreeing. Diagnostic (reported, not gated).
+    // the masks' own predicates disagreeing. QBX-546: counted only while the
+    // member's worker may still render it (a running member, or a cancelled
+    // one still inside its last block) - the TWO-RENDERER count; 0 is the
+    // rule (describe()'s ownerConflicts=, live_join_cancelled_to_master).
     std::uint64_t ownerPredicateConflicts() const
     { return ownerConflicts_.load( std::memory_order_relaxed ); }
 
@@ -666,6 +677,16 @@ private:
     void adoptJoin();
     void adoptMember_( std::size_t i, int &tailClaimer, bool tailFree );
     void maskCancelled_( std::size_t i );
+    // QBX-546: whether maskCancelled_() can give track `ti` of `plan` to a
+    // cancelled member (the output track it cannot: masking it would
+    // silence the whole lane); whether `plan` puts a processor of cancelled
+    // member `i` on a track the pump renders and the mask cannot take; and
+    // the adoption's wait for such a plan (true: keep the held plan this
+    // wake; the plan is kept in adoptWaitPlan_ for the next one).
+    static bool cancelledMaskable_( const twLivePlan &plan, std::size_t ti )
+    { return (int)ti != plan.outputTrack; }
+    bool cancelledOnPumpTrack_( std::size_t i, const twLivePlan &plan ) const;
+    bool adoptionWaits_( std::uint64_t gen );
     void joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block );
     void memberBlockAt_( std::size_t i, const twLivePlan &plan, offset_t pos, length_t block );
     void cancelJoin( const twLivePlan &plan, const char *why );
@@ -674,6 +695,7 @@ private:
     bool isJobMember( int i ) const
     { return i >= 0 && (std::size_t)i < rs_.joinMask.size() && rs_.joinMask[(std::size_t)i] != 0; }
     bool isJobProcessor_( const audio::twPluginSlotProcessor *p ) const;
+    bool jobMayRender_( const audio::twPluginSlotProcessor *p ) const;   // QBX-546
     // ...and `p` is one of a live member's re-chased generators (membership:
     // the table's overrides are mirrored from it).
     bool isJobRechase_( const audio::twPluginSlotProcessor *p ) const { return rechaseMemberOf_( p ) >= 0; }
@@ -702,6 +724,12 @@ private:
     // The pump's own copy of the plan and the position state that goes with it.
     std::shared_ptr<const twLivePlan> held_;
     std::uint64_t                     heldGen_ = 0;
+    // QBX-546: a published plan whose adoption waits (adoptionWaits_()) for
+    // a cancelled join member's worker, and its generation. Pump thread.
+    std::shared_ptr<const twLivePlan> adoptWaitPlan_;
+    std::uint64_t                     adoptWaitGen_     = 0;
+    bool                              adoptWaitCounted_ = false;
+    bool                              adoptWaiting_     = false;   // this wake's verdict
     // THE PER-THREAD RENDER STATE of the held plan (twliverender.h): the
     // retained frozen pages, the result buffer per track, the pointer arrays,
     // the frozen read-offset crossfades, the positional moves (QBX-428: keyed
@@ -1025,6 +1053,7 @@ private:
     std::atomic<std::uint64_t> rechaseGapFrames_{ 0 };
     std::atomic<std::uint64_t> selfKeptRepositions_{ 0 };
     std::atomic<std::uint64_t> tailDeferrals_{ 0 };     // QBX-486
+    std::atomic<std::uint64_t> joinAdoptWaits_{ 0 };    // QBX-546
     std::atomic<offset_t>      lastPos_{ 0 };
 
     // --- QBX-499 (plan 61 M1): the owner table and its mirror. Pump thread.

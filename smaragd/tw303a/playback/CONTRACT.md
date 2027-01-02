@@ -1538,13 +1538,47 @@ Invariants:
       member at a time attaches to a tail (another member's departing part
       is dropped to the pump's rules, inv. 36 (c)'s form) [NC-29.6]; a
       cancelled member's processor that lands on the plan's output track is
-      not masked [NC-29.7]; a combined member renders all its tracks in one
+      not masked (masking it would silence the lane): the plan's adoption
+      WAITS for the member's worker instead (QBX-546, below) [NC-29.7]; a
+      combined member renders all its tracks in one
       step, so a heavy member can give up its bound where two separate
-      members would not [NC-29.8]. (QBX-541 measured NC-29.7 in a sweep
-      cell it did not pin - heavy's effect moved onto the output track while
-      the cancelled member's worker is still inside its last block: the
-      pump renders the effect there beside the worker's own render of it,
-      P1=4; see plan 61 §7's capacity entry.)
+      members would not [NC-29.8].
+      A PLAN THAT WOULD GIVE A CANCELLED MEMBER'S PROCESSOR TO THE PUMP
+      WAITS (QBX-546, plan 61 O1/O2). A cancelled member keeps its
+      processors until its worker lets go: `maskCancelled_()` gives it every
+      track of a new plan that holds one, but not the output track (nor a
+      departing track, whose tail hand-off waits for the worker itself,
+      `tailDeferrals()`). A plan that puts one of them on such a track - in
+      the product, move-plugin of an arriving track's effect onto the master
+      lane inside the seek-cancelled member's last block - is NOT ADOPTED
+      while the member's worker may be inside that block
+      (`adoptionWaits_()`): the pump renders the plan it holds (the member's
+      tracks masked there, silent), the kept reposition published with the
+      waiting plan waits with it (never applied to the held plan, where its
+      join decision would take the moved tracks over), and the plan is
+      adopted at the first wake after the worker has let go, as it would
+      have been at once. Bounded by the worker's one block. Counted:
+      `joinAdoptWaits()` (once per plan that waited; describe()'s
+      `joinAdoptWaits=`). The two-renderer count `ownerPredicateConflicts()`
+      (describe()'s `ownerConflicts=`) counts a pump-owned track's processor
+      a live member's worker may still render (a running member, or a
+      cancelled one not idle) and is 0. MEASURED on main 7299c476:
+      `live_join_cancelled_to_master` ownerConflicts=13/16/19 (3/3; the
+      folder's effect moved while the worker sleeps in the arriving sine's
+      chase), the cell `arriving.cancelled.tooutput` P1=4. Now 0 and P1=0
+      (the cell pinned at D3's P2=1000 P3=1, as every arriving.cancelled
+      cell). Gates: `live_join_cancelled_to_master` (ownerConflicts=0,
+      joinAdoptWaits >= 1, Stay continuous), `playback_test --sweep
+      arriving.tooutput`. SABOTAGED (each arm from its own saved bytes,
+      rebuilt, restored, rebuilt, the marker grepped): (a) the wait removed
+      - the qxa (ownerConflicts ~1900, 3/3) and the cell (P1=4) each fail;
+      (b) the kept reposition applied to the held plan while the new one
+      waits - the cell fails alone (lock=1, P4=5682: the reposition's join
+      took the cancelled tracks over in the held plan, and the adoption's
+      release then asked a lock of a processor the old worker was inside);
+      (c) the two-renderer count back to any live member's processor - the
+      qxa fails alone (a cancelled member idle but not yet released in the
+      wake that adopts the plan).
       SWEPT (QBX-541): the `full()` arrival is `full.steady.arm` (passes):
       one job that has accepted 16 hand-ins (a slow anchor member keeping
       it running, 15 light arrivals, each claimed before the next and handed
@@ -3188,7 +3222,7 @@ per label, so the growth of §7 is visible.
     NC-29.4   cell full.steady.arm                            - an arrival when the job holds 16 members (full())
     NC-29.5   s7 capacity-and-combine                         - a half-parted combine source is not combined
     NC-29.6   s7 capacity-and-combine                         - one member at a time attaches to a tail
-    NC-29.7   s7 capacity-and-combine                         - a cancelled member's processor on the output track is not masked
+    NC-29.7   qxa live_join_cancelled_to_master               - a cancelled member's processor on the output track is not masked
     NC-29.8   s7 capacity-and-combine                         - a heavy combined member gives up its bound
     NC-29.9   s7 seeks-wraps                                  - a first arm on a fresh pump chases in its block
     NC-29.10  s7 live-input                                   - an arrival with a device input stays on the pump
