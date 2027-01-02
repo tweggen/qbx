@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-513 (playback inv. 24, convention 23765f3a): A SEEK THAT CANCELS A
+  JOIN MID-BLOCK leaves a STAYING LATENT CHAIN pre-rolled.
+
+  Stay (0) is a test sine E4 hard left through tw.test.clap.latency at
+  4000 frames; Arr (1) is a test sine A4 hard right. Each channel is one
+  track. Played from 0: Stay armed at 1 s (the lane opens, D = 4000). At
+  2 s Arr is armed with its chase made slow (inject-slow-chase 2500 ms):
+  Arr ARRIVES on the join worker, which sleeps in Arr's chase. 300 ms
+  later a seek (set-locator while playing) cancels the member while its
+  worker is still inside that block (the sweep's arriving.cancelled
+  phase): the pump repositions with Arr's track masked, and Stay's chain
+  must be pre-rolled by its own latency plus its alignment (4000 + 0) at
+  the target.
+  (R) the reference: the same seek with Arr never armed.
+
+  The check on Stay (left), capture 72000 - 252000 (device time, the seek
+  inside): no silent run over 8 frames (a sine's own zero crossing). The
+  sweep's step is the step out of its hole, so the gap bound holds both;
+  the seek itself is a phase jump (inv. 24 resets every track), so no
+  sine-predictor bound is taken across it. THE LATENCY IS OVER ONE BLOCK
+  ON PURPOSE: the RT adopts the seek run one callback past the target
+  (inv. 34 (e)), so a hole of up to 1024 frames at the target is never
+  heard - with 1000 frames (the sweep's LatFx) this case passed with the
+  pre-roll's own-latency term removed.
+
+  The sweep (playback inv. 37) pinned D3 for 24 cells: the staying latent
+  chain silent 1000 frames at the seek, then a step. MEASURED ON MAIN
+  d86966d8 (3 of 3 runs): no silent run in (R) or (S); the log shows the
+  chain pre-roll of Stay over [236000, 240000) at the cancelling seek. The
+  sweep's hole is its fixture's: its plans never run computeLatency(), so
+  ownLatency is 0 and the pump pre-rolls lat's alignment only.
+  SABOTAGED (the pump's pre-roll need without ownLatency): a 2976-frame
+  hole (4000 less the callback) at the seek, then a step, in (R) and (S);
+  with the term dropped only while a track is not the pump's (a masked
+  member): the hole in (S) alone.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_join_cancelled_staying_latent">
+  <setup project="new"/>
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false" restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="23040" name="StayNotes"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="23040" name="ArrNotes"/>
+    <add-note clip="0,0" tick="480" dur="19200" key="64" velocity="100" channel="0"/>
+    <add-note clip="1,0" tick="480" dur="19200" key="69" velocity="100" channel="0"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Arr"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="1" value="4000"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+
+    <!-- (R) the reference: Stay alone through the seek. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <wait-ms ms="300"/>
+    <set-locator position="240000"/>
+    <wait-ms ms="3500"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <dump-playback-capture filename="ref.wav" minFrames="260000"/>
+    <assert-audio-continuity filename="ref.wav" channel="0"
+                             startFrame="72000" frameCount="180000"
+                             maxGapFrames="8" silenceLevel="0.002"/>
+    <wait-ms ms="1500"/>
+
+    <!-- (S) Arr's join cancelled by the seek, its worker inside a block. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <inject-slow-chase ms="2500" count="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="300"/>
+    <set-locator position="240000"/>
+    <wait-ms ms="3500"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <assert-frozen-lane minJoins="1"/>
+    <assert-frozen-lane maxJoinCancels="0" expectReject="true"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="cancel.wav" minFrames="260000"/>
+    <assert-audio-continuity filename="cancel.wav" channel="0"
+                             startFrame="72000" frameCount="180000"
+                             maxGapFrames="8" silenceLevel="0.002"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

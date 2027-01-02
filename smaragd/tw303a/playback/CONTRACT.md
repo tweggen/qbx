@@ -1020,8 +1020,10 @@ Invariants:
     read with the pump's try-lock, a miss silence and counted,
     `frozenMisses()` on the tail) is swept since QBX-541 [NC-22.4].
     SWEPT (QBX-498, inv. 37): a worker slower than the first block is the
-    forced-timeout cell `departing.inblock.seek.timeout` (P2=1000: the staying
-    latent chain silent 1000 frames, P3=1). A departing member with frozen
+    forced-timeout cell `departing.inblock.seek.timeout` (passes since
+    QBX-513: its P2=1000 P3=1 was inv. 37's withdrawn D3, a fixture
+    artefact - the staying latent chain's own latency missing from the
+    sweep's plans, so the pump's pre-roll left it out). A departing member with frozen
     inputs is `frozen.steady.disarm` (QBX-541; passes): heavy plays an
     unarmed child's frozen pages and no note of its own, then departs; the
     RT hears it without a gap through the hand-off, the claim and the
@@ -1157,11 +1159,26 @@ Invariants:
     playing QBX-460 moves it off the critical path (inv. 29: the join worker
     pre-rolls the arriving tracks), so what stays on the pump is a seek's, a
     wrap's, a transport edge's and a first arm's [NC-24.4].
-    SWEPT (QBX-498, inv. 37): a seek that cancels the join mid-block leaves
-    the staying latent chain un-pre-rolled - `rechased.cancelled.disarm`
-    P2=1000 P3=1 (lat silent 1000 frames, then a step; a defect, listed in
-    QBX-498; since QBX-521 fixed inv. 37's R1, `arriving.cancelled.*` shows
-    the same P2=1000 P3=1).
+    SWEPT (QBX-498, inv. 37): a seek that cancels the join mid-block -
+    `rechased.cancelled.*`, `arriving.cancelled.*` - pre-rolls the staying
+    latent chain like any seek. (Correction, QBX-513: the P2=1000 P3=1 these
+    cells were pinned at, lat silent 1000 frames then a step - inv. 37's D3,
+    listed as a defect by QBX-498 - was the FIXTURE's: the sweep's plans
+    never ran computeLatency(), so lat's ownLatency was 0 and this
+    invariant's need (own + alignDelay) left LatFx's 1000 out at every
+    reposition; where heavy's chase was on the pump the hole fell in a
+    pump-class block. The fixture now sets it; 25 cells re-pinned, P2 and
+    P3 cleared. Sabotaged - the need without ownLatency - the 25 cells
+    measure the old signature again, no other cell moves. In the product
+    the chain is pre-rolled at a cancelling seek, GATED BY
+    `live_join_cancelled_staying_latent`: no silent run on the staying
+    track, the log's chain pre-roll over [want - own, want); sabotaged the
+    same way, a 2976-frame hole at the seek in both its reference and its
+    cancel, or, the term dropped only while a track is not the pump's, in
+    its cancel alone. A hole at a seek target shorter than one callback
+    (1024 frames) is never heard - the RT adopts the seek run one callback
+    past the target (inv. 34 (e)) - so that case's latency is 4000: at
+    1000 it passed with the term removed.)
     An audio-input track and a positional source: not in the sweep (the
     register's labels).
 
@@ -1566,9 +1583,9 @@ Invariants:
       `live_join_cancelled_to_master` ownerConflicts=13/16/19 (3/3; the
       folder's effect moved while the worker sleeps in the arriving sine's
       chase), the cell `arriving.cancelled.tooutput` P1=4. Now 0 and P1=0
-      (the cell pinned at D3's P2=1000 P3=1, as every arriving.cancelled
-      cell). Gates: `live_join_cancelled_to_master` (ownerConflicts=0,
-      joinAdoptWaits >= 1, Stay continuous), `playback_test --sweep
+      (the cell passes since QBX-513 withdrew D3, inv. 37). Gates:
+      `live_join_cancelled_to_master` (ownerConflicts=0, joinAdoptWaits
+      >= 1, Stay continuous), `playback_test --sweep
       arriving.tooutput`. SABOTAGED (each arm from its own saved bytes,
       rebuilt, restored, rebuilt, the marker grepped): (a) the wait removed
       - the qxa (ownerConflicts ~1900, 3/3) and the cell (P1=4) each fail;
@@ -1634,8 +1651,9 @@ Invariants:
     over [NC-29.11].
     SWEPT (QBX-498, inv. 37): an arrival while a join is in flight -
     `arriving.posted.arm` passes; a cancelled join - `arriving.cancelled.*`
-    (P2=1000 P3=1 since QBX-521 fixed inv. 37's R1: D3, as in) `rechased.cancelled.*`
-    (P2=1000: the staying latent chain silent 1000 frames, inv. 24's item). A first arm on a fresh pump and a device input: not in
+    and `rechased.cancelled.*`: P2=0 P3=0 since QBX-513 withdrew D3 (a
+    fixture artefact, inv. 24), the arm, disarm and lag cells passing; the
+    seek, wrap and alignment cells keep D2's and D7's P4. A first arm on a fresh pump and a device input: not in
     the sweep (its pump is kept).
 
 30. THE PAGE IN HAND IS SERVED WHATEVER THE READAHEAD FRONTIER SAYS, AND A
@@ -2234,7 +2252,8 @@ Invariants:
     `takenback.steady.seek` P4=3401 (the seek family of inv. 31); a worker
     that holds the members past the pump's wait -
     `departing.inblock.seek.timeout`, `departing.inblock.wrap.timeout`
-    (P2=1000, P3=1; D3, QBX-513).
+    (pass since QBX-513: their P2=1000 P3=1 was the withdrawn D3, a
+    fixture artefact, inv. 24).
     NOT COVERED: (1) no qxa reaches the late answer (8l) [NC-34.1] or the
     no-show (8x) - no qxa switches the cycle off inside the window
     [NC-34.2]; a take-back `aboutToSeek()` makes while the pump withdraws an
@@ -2477,8 +2496,8 @@ Invariants:
     disarm's first plan in that case (about the worker's 250 ms chase), so
     the product never reached the deferral on this box; since QBX-488 the
     deferral is reached only after a cancel, swept in
-    `rechased.cancelled.disarm` P2=1000 P3=1 (D3, the cancel family of inv.
-    24) [NC-35.1]; Windows and macOS [NC-35.2].
+    `rechased.cancelled.disarm` (passes since QBX-513; its P2=1000 P3=1
+    was the withdrawn D3, inv. 24) [NC-35.1]; Windows and macOS [NC-35.2].
 
 36. A DISARM OF A TRACK THE JOIN WORKER STILL RENDERS PART OF HANDS THE
     JOB'S BUFFER TO THE TAIL; THE JOB IS NOT CANCELLED (QBX-488; the
@@ -2825,8 +2844,8 @@ Invariants:
     and `rechased.inblock.shrinkgrow` pass, `rechased.complete.shrinkgrow`
     P3=2 P4=1 (P3=0 since QBX-503: the grow replayed 2400 frames the
     history never held; inv. 36 (b)), `rechased.reopened.shrinkgrow` P4=1,
-    `rechased.cancelled.shrinkgrow` P2=1000 P3=1 P4=5802 (the cancel and seek
-    families).
+    `rechased.cancelled.shrinkgrow` passes (P4 0 since QBX-501; P2 and P3
+    0 since QBX-513 withdrew D3).
     THE RENDERED-AHEAD RECORDS (QBX-505, plan 61 M6) are a representation
     change (inv. 39): the sweep's log is byte for byte main's, and every
     `playback_test` measurement is unchanged (only wall-clock lines differ,
@@ -2895,7 +2914,9 @@ Invariants:
     unreached; P1=0 in every cell. Product families (live_sweep_baseline.inc
     names the cells): D2 a seek or a wrap plays an alignment line's
     misplaced material, then jumps; D3 a cancelling seek leaves a staying
-    latent chain silent 1000 frames; D4 a lag change under a running tail
+    latent chain silent 1000 frames - WITHDRAWN by QBX-513, a fixture
+    artefact (the sweep's plans carried no ownLatency; inv. 24's
+    correction): 25 cells re-pinned, 141 cells, 80 pass, 61 fail; D4 a lag change under a running tail
     jumps; D5 a lag shrink jumps; D6 an arrival or a second disarm during a
     tail cuts the departing member hard until its page lands; D7 an
     alignment change after a take-back plays misplaced material; D8 (moved
@@ -3205,7 +3226,7 @@ live-transition items. Invs. 31-36 are stated as consequences of O1-O10
 per label, so the growth of §7 is visible.
 
     NC-22.1   s7 live-input                                   - a departing member's device-stream input ends at the hand-off
-    NC-22.2   failing departing.inblock.seek.timeout QBX-513  - a worker slower than the pump's slack at the tail's first block
+    NC-22.2   cell departing.inblock.seek.timeout             - a worker slower than the pump's slack at the tail's first block
     NC-22.3   s7 sweep-fixture-limits                         - the tail's early silence end (no generator-free departing member)
     NC-22.4   cell frozen.steady.disarm                       - a departing member with frozen inputs
     NC-23.1   s7 frozen-page-misses                           - a crossing while the held page is stale
@@ -3244,7 +3265,7 @@ per label, so the growth of §7 is visible.
     NC-34.8   s7 takeback-unit-only                           - the two defensive guards at a seek
     NC-34.9   qxa live_handback_seek_restart                  - the arm window and wholeTag, (W) under load
     NC-34.10  s7 resampling-platforms                         - Windows and macOS
-    NC-35.1   failing rechased.cancelled.disarm QBX-513       - the deferral, reached only after a cancel
+    NC-35.1   cell rechased.cancelled.disarm                  - the deferral, reached only after a cancel
     NC-35.2   s7 resampling-platforms                         - Windows and macOS
     NC-36.1   failing departing.posted.disarm QBX-515         - a second disarm inside a running tail
     NC-36.2   s7 join-cancelled                               - a job processor mapped to a pump track ends the job

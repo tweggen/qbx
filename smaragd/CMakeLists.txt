@@ -1390,6 +1390,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # effect moved onto the master lane while the join worker
                   # is still inside its last block has one renderer.
                   live_join_cancelled_to_master
+                  # QBX-513 (playback inv. 24): a seek that cancels a join
+                  # mid-block leaves the staying latent chain pre-rolled.
+                  live_join_cancelled_staying_latent
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

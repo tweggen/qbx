@@ -925,6 +925,9 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         t.inserts.push_back( procs_[2].slot ); t.insertLin.push_back( s.latLag );
         t.inserts.push_back( procs_[3].slot ); t.insertLin.push_back( s.latLag );
         t.alignDelay = s.latAlign;
+        // QBX-513: the chain's own latency, as computeLatency() sets it in
+        // the product (LatFx's 1000): the pump's pre-roll need (inv. 24).
+        t.ownLatency = 1000;
         latIdx = (int)plan->tracks.size();
         outKids.push_back( latIdx );
         plan->tracks.push_back( std::move( t ) );
