@@ -1516,8 +1516,15 @@ set_tests_properties(playback_test PROPERTIES RUN_SERIAL TRUE)
 # On the virtual clock, so not RUN_SERIAL; the 2 s hang limit inside a cell
 # is the only real-time bound.
 target_sources(playback_test PRIVATE playback/tests/live_sweep.cc)
-foreach(_ctx pump arriving rechased departing released takenback)
+foreach(_ctx pump arriving rechased departing released takenback full frozen)
     foreach(_ev arm disarm laggrow lagshrink aligngrow alignshrink seek wrap shrinkgrow seekaligngrow seekback)
+        # QBX-541: the full job meets an arm, the frozen input a disarm.
+        if(_ctx STREQUAL "full" AND NOT _ev STREQUAL "arm")
+            continue()
+        endif()
+        if(_ctx STREQUAL "frozen" AND NOT _ev STREQUAL "disarm")
+            continue()
+        endif()
         if(_ev STREQUAL "shrinkgrow" AND NOT _ctx STREQUAL "rechased")
             continue()
         endif()

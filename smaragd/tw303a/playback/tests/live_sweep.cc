@@ -41,6 +41,7 @@
 #include "tw/playback/twliveclock.h"
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivepump.h"
+#include "tw/playback/twlivejob.h"
 #include "tw/playback/twlivering.h"
 #include "tw/playback/twlivetail.h"
 #include "tw/plugins/twplugin.h"
@@ -49,6 +50,8 @@
 #include "tw/events/tweventsource.h"
 #include "tw/graph/tw303aenv.h"
 #include "tw/graph/tw_freeze_context.h"
+#include "tw/graph/twcomponent.h"
+#include "tw/pages/tw_output_page.h"
 
 #include <algorithm>
 #include <atomic>
@@ -100,13 +103,13 @@ const char *const kChanName[kCh] = { "stay", "heavy", "lat", "kid" };
 
 // ---------------------------------------------------------------- the cells
 
-enum Ctx { kPump, kArriving, kRechased, kDeparting, kReleased, kTakenBack, kCtxN };
+enum Ctx { kPump, kArriving, kRechased, kDeparting, kReleased, kTakenBack, kFull, kFrozen, kCtxN };
 enum Phase { kSteady, kPosted, kInBlock, kComplete, kReopened, kCancelled, kPhaseN };
 enum Ev { kArm, kDisarm, kLagGrow, kLagShrink, kAlignGrow, kAlignShrink, kSeek, kWrap,
           kShrinkGrow, kSeekAlignGrow, kSeekBack, kEvN };
 
 const char *const kCtxName[kCtxN]     = { "pump", "arriving", "rechased", "departing",
-                                          "released", "takenback" };
+                                          "released", "takenback", "full", "frozen" };
 const char *const kPhaseName[kPhaseN] = { "steady", "posted", "inblock", "complete",
                                           "reopened", "cancelled" };
 const char *const kEvName[kEvN]       = { "arm", "disarm", "laggrow", "lagshrink",
@@ -132,7 +135,7 @@ struct CellSpec {
 std::vector<Phase> phasesOf( Ctx c )
 {
     switch( c ) {
-    case kPump: case kReleased: case kTakenBack: return { kSteady };
+    case kPump: case kReleased: case kTakenBack: case kFull: case kFrozen: return { kSteady };
     case kArriving: case kRechased: return { kPosted, kInBlock, kComplete, kReopened, kCancelled };
     case kDeparting: return { kPosted, kInBlock, kComplete };
     default: return {};
@@ -140,6 +143,12 @@ std::vector<Phase> phasesOf( Ctx c )
 }
 bool applies( Ctx c, Ev e )
 {
+    // QBX-541 (playback inv. 29): a job that holds kMaxMembers members meets
+    // one more arrival - the arm is the only event that makes one.
+    if( c == kFull ) return e == kArm;
+    // QBX-541 (playback inv. 22): the departing member carries frozen inputs
+    // - the disarm is the event that hands it to the tail.
+    if( c == kFrozen ) return e == kDisarm;
     // The shrink-then-grow cell is a re-chase's (§3.2, A5, M4b).
     if( e == kShrinkGrow ) return c == kRechased;
     // QBX-509: a seek, then an alignDelay grow of G within G frames (the
@@ -291,6 +300,46 @@ private:
     std::size_t        at_ = 0;
 };
 
+// QBX-541 (playback inv. 22): A FROZEN INPUT - an unarmed child's frozen
+// pages under the track that reads it (SLivePlanBuilder's frozenInputs).
+// Every frame carries the heavy channel's material tag of its own position
+// (material = the page's position); the other channels are silent. The
+// cell freezes its pages over [first, last) only: a read past `last` finds
+// no page, which is the try-lock lookup's miss (silence, counted).
+class FrozenTag : public twComponent {
+public:
+    explicit FrozenTag( tw303aEnvironment &e ) : twComponent( e ) {}
+    idx_t getOutputChannels() const override { return (idx_t)kCh; }
+    bool  isSeekable() const override { return true; }
+    int   seekTo( offset_t ) override { return 0; }
+    void  reset() override {}
+    length_t renderPageWide( twOutputPage &page, length_t frames, const sample_t *,
+                             length_t ) override
+    {
+        length_t n = frames;
+        if( n > (length_t)page.channelFrames() ) n = (length_t)page.channelFrames();
+        for( idx_t c = 0; c < (idx_t)page.channels(); ++c ) {
+            sample_t *dst = page.channelPtr( c );
+            for( length_t i = 0; i < n; ++i ) {
+                const std::int64_t m = (std::int64_t)page.startPosition + (std::int64_t)i;
+                dst[i] = c == cHeavy ? kLevel + kTagUnit * (float)( ( m % kTagMod + kTagMod ) % kTagMod )
+                                     : 0.0f;
+            }
+        }
+        return n;
+    }
+    length_t renderFrames( sample_t *out, length_t n, const sample_t *, length_t, idx_t ) override
+    {
+        for( length_t i = 0; i < n; ++i ) out[i] = 0.0f;
+        return n;
+    }
+    void createOutputLatches() override {}
+    idx_t getNInputs() const override { return 0; }
+    idx_t getNOutputs() const override { return 1; }
+    const char *getInputName( idx_t ) const override { return nullptr; }
+    const char *getOutputName( idx_t ) const override { return "frozentag"; }
+};
+
 class HeldNote : public twEventSource {
 public:
     HeldNote( std::int16_t key, std::int32_t id ) : key_( key ), id_( id ) {}
@@ -313,6 +362,14 @@ public:
 private:
     std::int16_t key_;
     std::int32_t id_;
+};
+
+// QBX-541: a feed with no note - a generator that sounds nothing of its
+// own (the frozen context's heavy: what it plays is its frozen input, which
+// the slot sums onto the generator's output).
+class NoNotes : public twEventSource {
+public:
+    void collect( std::int64_t, std::int64_t, twEventBlock &out ) const override { out.clear(); }
 };
 
 // THE DEVICE, THE WORKERS' VIRTUAL CLOCKS AND THE TAP (QBX-486's Sim, four
@@ -536,6 +593,19 @@ struct Result {
     // chase) and the pump's early chases of it. Not pinned: where a job
     // runs at the event, the join worker must make it and the pump none.
     int           kidFirstRole = 0, kidPumpChases = 0;
+    // QBX-541 (the full context, inv. 29): the job as the second arrival
+    // met it - jobs posted, hand-ins accepted, claims, live members - and
+    // the jobs and hand-ins at the cell's end. Held, not pinned.
+    std::uint64_t fullJobs = 0, fullHandIns = 0, fullClaims = 0, endJobs = 0, endHandIns = 0;
+    int           fullMembers = -1;
+    // QBX-541 (the frozen context, inv. 22): the tail's frozen-input misses,
+    // the count its blocks' reads past the last frozen page make, the
+    // pump's, and the tail record's heavy channel: frames held at level
+    // before the expected silence, silent after it, and any other.
+    std::uint64_t tailFrozenMisses = 0, tailFrozenMissesWant = 0, pumpFrozenMisses = 0;
+    std::int64_t  tailAtLevel = 0, tailSilent = 0, tailOther = 0, tailSilenceAt = -1;
+    bool          tailSeen = false;
+    std::int64_t  frames = 0;   // the window's length at the tap
     TrackAcc    acc[kCh];
     const char *role[kCh] = { "-", "-", "-", "-" };
     std::uint64_t pumpMissFrames = 0;
@@ -562,6 +632,10 @@ struct Shape {
     std::uint32_t heavyLag = kBase, heavyAlign = kBase, latLag = kBase, latAlign = kBase;
     bool          heavyDeparts = false, latDeparts = false;
     bool          latIn = true;
+    // QBX-541: the extra untapped tracks x0..x<extras-1> (the full context),
+    // heavy reading a frozen input (the frozen context).
+    int           extras = 0;
+    bool          heavyFrozen = false;
 };
 
 enum Owner { oNone = 0, oPump, oJoin, oTail, oFreeze };
@@ -694,7 +768,25 @@ public:
 private:
     int   resets0_[kCh] = { 0, 0, 0, 0 };
     bool  seekLike_ = false;
+    // QBX-541: the full context's arrivals (extras armed so far, the
+    // counters at the window's start, when the job became full) and the
+    // frozen context's input and last tail.
+    void armExtra( int x );
+    void fullStep();
+    int           fullArmed_ = 0;
+    std::int64_t  fullAt_ = -1;
+    std::uint64_t claims0_ = 0, jobs0_ = 0, handIns0_ = 0;
+    std::uint64_t fullJobs_ = 0, fullHandIns_ = 0, fullClaims_ = 0;
+    int           fullMembers_ = -1;
+    std::shared_ptr<FrozenTag>  frozen_;
+    std::shared_ptr<twLiveTail> lastTail_;
 };
+
+// QBX-541: the frozen context's pages end here: a read at or past it misses.
+// Page-aligned, past every frame of the tail the RT plays (the tail is
+// claimed once it has rendered its 4 s; the root serves the member some
+// 8 blocks later) and well inside the 4 s the tail renders.
+inline offset_t frozenEnd() { return 11 * (offset_t)twOutputPage::FRAME_CAPACITY; }
 
 Rig::Rig( tw303aEnvironment &env, const CellSpec &spec )
     : env_( env ), spec_( spec ), rate_( (int)env.getSRate() ), sim_( clock_, ring_ )
@@ -730,6 +822,47 @@ Rig::Rig( tw303aEnvironment &env, const CellSpec &spec )
         procs_.push_back( Proc{ "latfx", fx, nullptr, cLat, true } );
     }
     make( "kid", cKid, 0.0, false );
+    if( spec.ctx == kFull ) {
+        // QBX-541: the job's members - untapped tracks x0..x15, each a
+        // generator with no feed (silence, whoever renders it). x0 is the
+        // ANCHOR: 2 s of chain pre-roll (its alignDelay) at half real time,
+        // so its member runs some 90 blocks while the others - costing
+        // nothing - arrive, catch up, are handed back and leave the pump's
+        // member table (every member gets one block per turn: an anchor as
+        // slow as real time would hold the light ones level with the pump).
+        static const char *const kX[16] = { "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+                                            "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15" };
+        for( int x = 0; x < 16; ++x ) {
+            const double speed = x == 0 ? 2.0 : 0.0;
+            auto slotp = std::make_shared<TagGen *>( nullptr );
+            auto slot = std::make_shared<twPluginSlotProcessor>(
+                env_,
+                [slotp, speed, sim]() -> std::unique_ptr<twPlugin> {
+                    TagGen *g = new TagGen( cStay, speed, [sim]( double dt ) { sim->charge( dt ); } );
+                    *slotp = g;
+                    return std::unique_ptr<twPlugin>( g );
+                },
+                twPluginIoLayout{ 0, kCh } );
+            slot->setChannelCount( kCh );
+            slot->setEventSource( std::make_shared<NoNotes>() );
+            procs_.push_back( Proc{ kX[x], slot, *slotp, -1, false } );
+        }
+    }
+    if( spec.ctx == kFrozen ) {
+        // QBX-541: heavy plays its FROZEN INPUT (an unarmed child's pages)
+        // and no note of its own; it stays a generator, so its tail ends at
+        // the cap, not on silence.
+        procs_[1].slot->setEventSource( std::make_shared<NoNotes>() );
+        frozen_ = std::make_shared<FrozenTag>( env_ );
+        frozen_->init();
+        // On a thread of its own: an earlier cell's pump marked this one a
+        // live thread, where freezePage() refuses to render (a defused page).
+        std::thread fz( [this] {
+            for( offset_t ps = 0; ps < frozenEnd(); ps += (offset_t)twOutputPage::FRAME_CAPACITY )
+                frozen_->freezePage( ps, nullptr, 0, (length_t)twOutputPage::FRAME_CAPACITY, rate_, nullptr );
+        } );
+        fz.join();
+    }
 }
 
 // Track order (children before parents): stay, heavy, lat, kid, fold, out.
@@ -756,6 +889,13 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         twLiveTrackPlan t = track( "heavy", 12 );
         t.inserts.push_back( procs_[1].slot ); t.insertLin.push_back( s.heavyLag );
         t.alignDelay = s.heavyAlign;
+        if( s.heavyFrozen && frozen_ ) {
+            // Read at pos - lag, so the material lands at the generator's
+            // own offset (lag + alignDelay) at the output: the frozen copy
+            // the root model serves after the claim is seamless with it.
+            t.frozenInputs.push_back( frozen_ );
+            t.frozenOffsets.push_back( -(std::int64_t)s.heavyLag );
+        }
         heavyIdx = (int)plan->tracks.size();
         outKids.push_back( heavyIdx );
         plan->tracks.push_back( std::move( t ) );
@@ -779,6 +919,13 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         plan->tracks[(std::size_t)kidIdx].parent = (int)plan->tracks.size();
         outKids.push_back( (int)plan->tracks.size() );
         plan->tracks.push_back( std::move( fold ) );
+    }
+    for( int x = 0; x < s.extras && 5 + x < (int)procs_.size(); ++x ) {
+        twLiveTrackPlan t = track( procs_[(std::size_t)( 5 + x )].name, 100 + (std::uint64_t)x );
+        t.inserts.push_back( procs_[(std::size_t)( 5 + x )].slot ); t.insertLin.push_back( 0 );
+        if( x == 0 ) t.alignDelay = (std::uint32_t)( 2 * rate_ );   // the anchor's pre-roll
+        outKids.push_back( (int)plan->tracks.size() );
+        plan->tracks.push_back( std::move( t ) );
     }
     twLiveTrackPlan out = track( "out", 16 );
     const int outIdx = (int)plan->tracks.size();
@@ -997,6 +1144,7 @@ void Rig::applyEvent( Ev e )
         }
         const bool heavyLeaves = s.heavyIn && !s.heavyDeparts;
         tail_ = std::make_shared<twLiveTail>( kCh, (length_t)rate_ * 4, 120, false, (length_t)rate_ );
+        lastTail_ = tail_;
         if( heavyLeaves ) s.heavyDeparts = true; else s.latDeparts = true;
         // QBX-485: the arm window - pages older than the member's arm hold it.
         if( heavyLeaves && heavyArmEpoch_ > 1 )
@@ -1073,8 +1221,43 @@ void Rig::firstEvent()
     case kDeparting: case kReleased: case kTakenBack:
         applyEvent( kDisarm );
         break;
-    default: break;
+    default: break;   // kFull: fullStep() arms the members; kFrozen: as the pump
     }
+}
+
+// QBX-541 (the full context): an untapped member track arrives - live-owned,
+// then a shape republish on the kept run (no flux: it sounds nothing, so
+// neither its arm seam nor its frozen copy carries a sample).
+void Rig::armExtra( int x )
+{
+    procs_[(std::size_t)( 5 + x )].slot->setLiveOwned( true );
+    Shape s = shape_;
+    s.extras = x + 1;
+    publishShape( s, true );
+}
+
+// The full context's stages, at every boundary before the second event:
+// x<k> arrives once the job's worker has CLAIMED the k arrivals before it
+// (so none is combined in the slot: 16 hand-ins accepted, the job full);
+// then, once the light members are handed back (their slots in the pump's
+// member table free again, so the job's own limit is what refuses), the
+// second event - kid's arm, the 17th arrival.
+void Rig::fullStep()
+{
+    const std::uint64_t claims = pump_->joinClaimsForTest() - claims0_;
+    const int kMax = (int)twLiveJob::kMaxMembers;
+    if( fullArmed_ < kMax ) {
+        if( claims >= (std::uint64_t)fullArmed_ ) armExtra( fullArmed_++ );
+        return;
+    }
+    if( claims < (std::uint64_t)kMax ) return;
+    if( fullAt_ < 0 ) fullAt_ = sim_.played;
+    if( sim_.played < fullAt_ + 8 * (std::int64_t)kBlock ) return;
+    fullJobs_    = pump_->joinJobs() - jobs0_;
+    fullHandIns_ = pump_->joinHandIns() - handIns0_;
+    fullClaims_  = claims;
+    fullMembers_ = pump_->joinMembersForTest();
+    secondEvent();
 }
 
 void Rig::secondEvent()
@@ -1336,6 +1519,7 @@ void Rig::boundary()
         }
         return;
     }
+    if( spec_.ctx == kFull ) { fullStep(); return; }
     const bool job  = spec_.ctx == kArriving || spec_.ctx == kRechased;
     const bool tail = spec_.ctx == kDeparting;
     switch( spec_.ph ) {
@@ -1498,6 +1682,7 @@ Result Rig::run()
     // The context's starting shape.
     Shape s;
     s.heavyIn = spec_.ctx != kArriving;
+    s.heavyFrozen = spec_.ctx == kFrozen;
     for( Proc &p : procs_ )
         p.slot->setLiveOwned( p.chan == cStay || p.lat || ( p.chan == cHeavy && s.heavyIn ) );
     auto p0 = build( s );
@@ -1546,8 +1731,11 @@ Result Rig::run()
     window_ = true;
     shapes_.push_back( shape_ );
     joinBlocksAtPost_ = pump_->joinWorkerBlocks();
+    claims0_  = pump_->joinClaimsForTest();
+    jobs0_    = pump_->joinJobs();
+    handIns0_ = pump_->joinHandIns();
     firstEvent();
-    if( spec_.ctx == kPump ) secondEvent();
+    if( spec_.ctx == kPump || spec_.ctx == kFrozen ) secondEvent();
     const std::int64_t end = t0_ + 7 * rate_;
     while( sim_.played < end && guard_ < 2000000 ) step();
     if( wake_.joinable() ) wake_.join();
@@ -1594,6 +1782,40 @@ Result Rig::oracle()
     r.gatedPulls = sim_.gatedBlocks;
     r.armFades = sim_.root.armFades; r.seamFades = sim_.root.seamFades;
     r.hardFlips = sim_.root.hardFlips; r.finishesBeforeEvent = finishesBeforeEvent_;
+    r.fullJobs = fullJobs_; r.fullHandIns = fullHandIns_; r.fullClaims = fullClaims_;
+    r.fullMembers = fullMembers_;
+    r.endJobs = pump_->joinJobs() - jobs0_; r.endHandIns = pump_->joinHandIns() - handIns0_;
+    r.pumpFrozenMisses = pump_->frozenInputMisses();
+    if( spec_.ctx == kFrozen && lastTail_ ) {
+        // The tail's record, frame by frame on heavy's channel: its blocks
+        // read the frozen input at p - lag, delayed by the alignment, so
+        // the pages' end is heard from frozenEnd() + lag + alignDelay on;
+        // every block whose read reaches past the end is one miss.
+        const twLiveTail &T = *lastTail_;
+        const offset_t lo = T.startPos(), hi = lo + (offset_t)T.written();
+        const std::int64_t x = -(std::int64_t)kBase;
+        r.tailSeen = T.written() > 0;
+        r.tailFrozenMisses = T.frozenMisses();
+        for( offset_t b = lo; b < hi; b += (offset_t)kBlock )
+            if( (std::int64_t)b + x + (std::int64_t)kBlock > (std::int64_t)frozenEnd() )
+                ++r.tailFrozenMissesWant;
+        r.tailSilenceAt = (std::int64_t)frozenEnd() + (std::int64_t)kBase + (std::int64_t)kBase;
+        std::vector<float> buf( (std::size_t)kCh * kBlock );
+        for( offset_t b = lo; b < hi; b += (offset_t)kBlock ) {
+            const length_t nn = (length_t)std::min<offset_t>( (offset_t)kBlock, hi - b );
+            std::fill( buf.begin(), buf.end(), -1.0f );
+            const length_t got = T.record().readAhead( b, nn, buf.data(), (std::size_t)kBlock, kCh,
+                                                       lo, hi, false );
+            for( length_t i = 0; i < nn; ++i ) {
+                const float v = i < got ? buf[(std::size_t)cHeavy * kBlock + i] : -1.0f;
+                const bool before = (std::int64_t)( b + i ) < r.tailSilenceAt;
+                // The cap's last fadeFrames are faded: past the silence anyway.
+                if( before && v >= kLevel - 1e-6f && v <= kLevel + kTagUnit * kTagMod ) ++r.tailAtLevel;
+                else if( !before && std::fabs( v ) < 1e-6f ) ++r.tailSilent;
+                else ++r.tailOther;
+            }
+        }
+    }
 
     // Roles: who is the target of what (O9's attribution, P2's staying set).
     const bool tailCtx = spec_.ctx == kDeparting || spec_.ctx == kReleased || spec_.ctx == kTakenBack;
@@ -1602,7 +1824,8 @@ Result Rig::oracle()
     bool staying[kCh] = { true, true, true, false };
     r.role[cStay] = "staying";
     switch( spec_.ctx ) {
-    case kPump: r.role[cHeavy] = evOnTarget ? "target" : "staying"; staying[cHeavy] = !evOnTarget; break;
+    case kPump: case kFull: case kFrozen:
+        r.role[cHeavy] = evOnTarget ? "target" : "staying"; staying[cHeavy] = !evOnTarget; break;
     case kArriving: r.role[cHeavy] = "arriving"; staying[cHeavy] = false; break;
     case kRechased: r.role[cHeavy] = "rechased"; staying[cHeavy] = false; break;
     default: r.role[cHeavy] = "departing"; staying[cHeavy] = false; break;
@@ -1612,6 +1835,7 @@ Result Rig::oracle()
     r.role[cKid] = spec_.ev == kArm ? "arriving" : "-";
 
     const std::size_t n = sim_.rec[0].size();
+    r.frames = (std::int64_t)n;
     // Triage aid: SWEEP_DUMP=<chan>:<from>:<to> prints the tap's frames.
     const char *dcell = getenv( "SWEEP_DUMPCELL" );
     if( const char *d = getenv( "SWEEP_DUMP" ); d && ( !dcell || spec_.id() == dcell ) ) {
@@ -1761,6 +1985,18 @@ void show( const CellSpec &c, const Result &r )
             (unsigned long long)r.futurePulls,
             (unsigned long long)r.gatedPulls, (unsigned long long)r.armFades,
             (unsigned long long)r.seamFades, (unsigned long long)r.hardFlips, r.finishesBeforeEvent );
+    if( c.ctx == kFull )
+        printf( "      full: at the arrival jobs=%llu handIns=%llu claims=%llu members=%d; end jobs=%llu "
+                "handIns=%llu; kid first role=%d pumpChases=%d\n", (unsigned long long)r.fullJobs,
+                (unsigned long long)r.fullHandIns, (unsigned long long)r.fullClaims, r.fullMembers,
+                (unsigned long long)r.endJobs, (unsigned long long)r.endHandIns, r.kidFirstRole,
+                r.kidPumpChases );
+    if( c.ctx == kFrozen )
+        printf( "      frozen: tail misses=%llu (want %llu) pump misses=%llu record atLevel=%lld "
+                "silent=%lld other=%lld (silence from %lld)\n", (unsigned long long)r.tailFrozenMisses,
+                (unsigned long long)r.tailFrozenMissesWant, (unsigned long long)r.pumpFrozenMisses,
+                (long long)r.tailAtLevel, (long long)r.tailSilent, (long long)r.tailOther,
+                (long long)r.tailSilenceAt );
     printf( "      owners: shadow=%llu transfers=%llu idDups=%llu conflicts=%llu | P5 pumpBlock=%d "
             "(gone %d) of %d pump locks%s%s\n",
             (unsigned long long)r.shadow, (unsigned long long)r.transfers,
@@ -1823,6 +2059,54 @@ int runLiveSweep( int argc, char **argv )
                     printf( "FAIL %s: P6 the second arrival's first render was by role %d (2 = the "
                             "join worker), early chases by the pump %d\n", spec.id().c_str(),
                             r.kidFirstRole, r.kidPumpChases );
+                    ++failures;
+                }
+                // QBX-541 (inv. 29): AN ARRIVAL WHEN THE JOB HOLDS
+                // kMaxMembers STAYS ON THE PUMP (full()). The second event
+                // met ONE job that had accepted 16 hand-ins (the anchor's
+                // post and 15 more), all claimed, with fewer than 16 members
+                // live (so the pump's member table had room: the job's own
+                // limit refused); the arrival was chased by the pump, in no
+                // new job and in no hand-in, and sounds from there to the
+                // window's end - held, not pinned.
+                if( spec.ctx == kFull && r.reached &&
+                    ( r.fullJobs != 1 || r.fullHandIns != twLiveJob::kMaxMembers - 1 ||
+                      r.fullClaims != twLiveJob::kMaxMembers || r.fullMembers < 1 ||
+                      r.fullMembers >= (int)twLiveJob::kMaxMembers || r.endJobs != 1 ||
+                      r.endHandIns != twLiveJob::kMaxMembers - 1 ||
+                      r.kidFirstRole != (int)twLiveRole::Pump || r.kidPumpChases < 1 ||
+                      r.acc[cKid].absentW != 0 || r.acc[cKid].lastSound + 1 != r.frames ) ) {
+                    printf( "FAIL %s: full() - at the arrival jobs %llu hand-ins %llu claims %llu "
+                            "live members %d; at the end jobs %llu hand-ins %llu; the arrival's "
+                            "first render by role %d (1 = the pump), pump chases %d, sounding to "
+                            "%lld of %lld, absent %lld\n", spec.id().c_str(), (unsigned long long)r.fullJobs,
+                            (unsigned long long)r.fullHandIns, (unsigned long long)r.fullClaims,
+                            r.fullMembers, (unsigned long long)r.endJobs,
+                            (unsigned long long)r.endHandIns, r.kidFirstRole, r.kidPumpChases,
+                            (long long)r.acc[cKid].lastSound + 1, (long long)r.frames,
+                            (long long)r.acc[cKid].absentW );
+                    ++failures;
+                }
+                // QBX-541 (inv. 22): A DEPARTING MEMBER WITH FROZEN INPUTS.
+                // The tail reads them (the pump's try-lock lookup): its record
+                // holds heavy's frozen material up to the pages' end and
+                // silence from exactly there, each block that read past the
+                // end counted once on the TAIL (frozenMisses()), none on the
+                // pump; the RT hears heavy without a gap - held, not pinned.
+                if( spec.ctx == kFrozen && r.reached &&
+                    ( !r.tailSeen || r.tailFrozenMissesWant == 0 ||
+                      r.tailFrozenMisses != r.tailFrozenMissesWant || r.pumpFrozenMisses != 0 ||
+                      r.tailAtLevel == 0 || r.tailSilent == 0 || r.tailOther != 0 ||
+                      r.acc[cHeavy].absentW != 0 || r.acc[cHeavy].absentP != 0 ) ) {
+                    printf( "FAIL %s: frozen inputs - tail seen %d, misses %llu (want %llu), pump "
+                            "misses %llu; record at level %lld, silent %lld, other %lld (silence "
+                            "from %lld); heavy absent %lld + pump %lld\n", spec.id().c_str(),
+                            (int)r.tailSeen, (unsigned long long)r.tailFrozenMisses,
+                            (unsigned long long)r.tailFrozenMissesWant,
+                            (unsigned long long)r.pumpFrozenMisses, (long long)r.tailAtLevel,
+                            (long long)r.tailSilent, (long long)r.tailOther,
+                            (long long)r.tailSilenceAt, (long long)r.acc[cHeavy].absentW,
+                            (long long)r.acc[cHeavy].absentP );
                     ++failures;
                 }
                 // QBX-538 (inv. 34 (e)): A SEEK BACK BY LESS THAN THE LEAD
