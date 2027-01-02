@@ -426,6 +426,20 @@ private:
     // thread, the worker's work exactly (the restart, the reposition and its
     // pre-roll, one block), never paced. pumpRelease(): the worker may again.
     bool pumpTake( int timeoutUs );
+    // QBX-542 (plan 61 O8, playback inv. 22): THE ADOPTION'S WAIT. A plan
+    // that drops this tail while the worker is inside a block waits, on the
+    // pump, for that block to end (the backstop: the monitor never publishes
+    // such a plan before the worker is done). Idle: the worker was not in a
+    // block, no wait. Ended: waited, and the block ended. Expired: the
+    // budget (kAdoptWaitSpins yields; the QBX-498 seam's hang limit when the
+    // waits are unbounded) ran out with the worker still in its block, and
+    // the adoption goes on. A wait that waits is a counted one for the
+    // sweep's park (blockedWaitsForTest()); it takes no forced timeout.
+    // `waits` (the pump's tailAdoptWaits_) is counted BEFORE the wait, so a
+    // test's parked worker can be released on it, as the sweep's park is.
+    enum class AdoptWait { Idle, Ended, Expired };
+    static constexpr int kAdoptWaitSpins = 50000;
+    AdoptWait pumpAwaitBlockEnd( std::atomic<std::uint64_t> &waits );
     bool pumpStep( const twLivePlan &plan ) { return renderBlockImpl( plan ); }
     void pumpRelease() { pumpHeld_.store( false, std::memory_order_seq_cst ); }
     bool renderBlockImpl( const twLivePlan &plan );

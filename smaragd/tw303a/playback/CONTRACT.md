@@ -973,6 +973,18 @@ Invariants:
       A plan that drops a tail the worker still renders cancels it and waits
       for the worker's block in flight (a backstop: the monitor never
       publishes one before the worker is done, shell inv. 97 item 3 (k)).
+      That wait is a COUNTED pump wait (QBX-542, plan 61 O8):
+      `tailAdoptWaits()` counts the adoptions that found the worker inside a
+      block, `tailAdoptWaitExpiries()` those whose budget
+      (`twLiveTail::kAdoptWaitSpins` yields) ran out with the worker still
+      in it, the adoption going on (0 and 0 in the product; describe()'s
+      `tailAdoptWaits=` / `tailAdoptWaitExpiries=`). It is a counted wait
+      for the sweep's park too (`blockedWaitsForTest()`), and takes no
+      forced timeout. Gated by `playback_test` "QBX-542" (stepped, the
+      worker parked inside its block on one extra thread): no park - no
+      wait; released on the count - one wait, the worker out of its block
+      before the wake returns; released only after the wake - one wait and
+      one expiry, under the seam's hang limit and the product's budget.
       COUNTED: `tailHandoffs()`, `tailCancels()`, `tailWorkerBlocks()`; per
       tail `framesRendered/Played()`, `waits()`, `runOutFades()`, `starved()`;
       process-wide `twLiveTail::totalFramesPlayed()` / `totalRunOuts()`
@@ -2849,8 +2861,9 @@ Invariants:
     What the sweep leaves to the monitor side is labelled item by item in
     the register below inv. 46, each with its label (the `live_*` case
     where one gates it).
-    NOT COVERED: the pump's adoption spin on the tail's busy flag (not a
-    counted wait) [NC-37.1]; an unannounced wrap's anticipation window
+    NOT COVERED: the pump's adoption wait on the tail's worker (a counted
+    wait since QBX-542, inv. 22; no cell reaches it, the unit case gates it)
+    [NC-37.1]; an unannounced wrap's anticipation window
     (QBX-487's gates; so a tail context's wrap cell is model-limited:
     `released.steady.wrap`, U1) [NC-37.2]; PDC's backing delay D and its
     flips (a sweep plan moves one lag, not the graph's alignment) [NC-37.3];
@@ -3177,7 +3190,7 @@ per label, so the growth of §7 is visible.
     NC-36.3   s7 resampling-platforms                         - Windows and macOS
     NC-36.4   s7 caps                                         - a light generator grown before its history reaches back (A4)
     NC-36.5   failing rechased.complete.lagshrink QBX-516     - a shrink's seam is not crossfaded (D5)
-    NC-37.1   s7 gate-owed-adoption-spin                      - the adoption's spin on the tail's busy flag
+    NC-37.1   s7 adoption-wait-unit-only                      - the adoption's wait on the tail's worker
     NC-37.2   failing released.steady.wrap QBX-539            - an unannounced wrap's anticipation window (U1)
     NC-37.3   qxa live_flip_staying_latent                    - PDC's backing delay D and its flips
     NC-37.4   qxa live_handback_seek_restart                  - a real re-freeze time

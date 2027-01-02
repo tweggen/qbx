@@ -708,8 +708,14 @@ bool LiveGraphPump::renderOneBlock_()
                     tailLive_->cancel();
                     tailCancels_.fetch_add( 1, std::memory_order_relaxed );
                 }
-                for( int spin = 0; spin < 50000 && tailLive_->busy_.load(); ++spin )
-                    std::this_thread::yield();
+                // QBX-542 (plan 61 O8): the wait for the worker's block in
+                // flight is COUNTED - every adoption that waited, and those
+                // whose budget ran out with the worker still in its block.
+                if( tailLive_->pumpAwaitBlockEnd( tailAdoptWaits_ ) == twLiveTail::AdoptWait::Expired ) {
+                    tailAdoptWaitExpiries_.fetch_add( 1, std::memory_order_relaxed );
+                    TW_LOGW( "playback", "[live] ADOPTION WAIT EXPIRED: a plan dropped a tail "
+                             "whose worker was still inside its block; adopted anyway" );
+                }
             }
             if( tailLive_ != next ) {
                 tailWorkJob_.reset();   // QBX-506: the old tail's job (the worker may still hold it)

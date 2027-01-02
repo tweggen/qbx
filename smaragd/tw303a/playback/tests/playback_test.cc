@@ -2754,6 +2754,236 @@ static void runQbx544(tw303aEnvironment &env)
     }
 }
 
+// ==================================================================
+// QBX-542 (plan 61 O8, playback inv. 22): THE ADOPTION'S WAIT, COUNTED. A
+// plan that drops a disarm tail whose worker is still inside a block waits,
+// on the pump, for that block to end (the backstop: the monitor never
+// publishes such a plan before the worker is done). That wait used to be an
+// uncounted spin; it is a counted one now (LiveGraphPump::tailAdoptWaits(),
+// tailAdoptWaitExpiries(); SLiveMonitor::describe()'s tailAdoptWaits= and
+// tailAdoptWaitExpiries=).
+// THE FIXTURE (stepped, no sleep in the pump's path): the pump is driven with
+// renderOneBlock() and the RT by a virtual device clock, both on this thread
+// (QBX-454's harness); the tail worker is stepped by stepTailWorkerForTest()
+// on ONE extra thread, and the departing generator PARKS inside its
+// process() - the worker inside its block, busy - until a chosen release:
+//   (0) NO PARK: the worker idle at the adoption - no wait, nothing counted;
+//   (a) RELEASED ON THE COUNT (the sweep's park, §3.4): the adoption waits,
+//       is counted once, and returns only after the worker left its block;
+//       not expired;
+//   (b) RELEASED ONLY AFTER THE WAKE (the waits unbounded: the QBX-498
+//       seam's hang limit): the wait runs out with the worker still in its
+//       block - counted as a wait AND an expiry, the adoption goes on;
+//   (c) as (b) under the product's own budget (kAdoptWaitSpins yields).
+// In every case the dropped tail is cancelled and the wait is one the
+// sweep's park sees (blockedWaitsForTest()).
+// ==================================================================
+static void runQbx542(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-542: the pump's adoption wait on the tail's worker, counted ===\n");
+    const length_t     BLOCK = 1024;
+    const int          rate  = (int)env.getSRate();
+    const std::int64_t NF    = 480000;
+
+    enum Park { None, OnCount, AfterWake };
+    struct Out {
+        bool ran = false, parked = false, safetyRelease = false, cancelled = false;
+        std::uint64_t waits = 0, expiries = 0, blocked = 0, cancels = 0;
+        int leftSeq = -1, wakeSeq = -1;   // the order the worker left its block and the wake returned
+    };
+
+    auto run = [&](Park park, bool unbounded, int safetyMs) -> Out {
+        Out out;
+        twEngineClock clock;
+        twLiveMixRing ring;
+        twLiveMixReader rd;
+        twLiveMixState  st;
+        std::vector<float> o0((std::size_t)BLOCK), o1((std::size_t)BLOCK);
+        std::int64_t played = NF;
+        auto tick = [&] {
+            std::fill(o0.begin(), o0.end(), 0.0f);
+            std::fill(o1.begin(), o1.end(), 0.0f);
+            float *outs[2] = { o0.data(), o1.data() };
+            twLiveMixGate g; g.wantPos = played; g.haveRoot = true;
+            twLiveStreamStats stats;
+            twlive::mixStream(outs, 2, (std::size_t)BLOCK, played, g, ring, rd, st, stats);
+            clock.stamp(played, played + BLOCK, 0);
+            played += BLOCK;
+        };
+
+        // The departing generator: parks inside process() on the worker's
+        // thread once armed.
+        std::atomic<bool> armed{ false }, parked{ false }, wakeDone{ false }, safety{ false };
+        std::atomic<int>  seq{ 0 }, leftSeq{ -1 };
+        std::atomic<std::uint64_t> w0{ 0 };
+        LiveGraphPump *pumpP = nullptr;
+        struct ParkGen : CountingGen {
+            std::function<void()> hook;
+            using CountingGen::process;
+            void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                         const audio::twEventList &ev, audio::twEventOut &eo,
+                         const audio::twProcessContext &ctx) override
+            {
+                if (hook) hook();
+                CountingGen::process(in, ob, n, ev, eo, ctx);
+            }
+        };
+        static thread_local bool tlParkWorker = false;   // set on the stepping thread only
+        auto hook = [&] {
+            if (!tlParkWorker || !armed.exchange(false)) return;
+            parked.store(true);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(safetyMs);
+            for (;;) {
+                if (park == OnCount && pumpP && pumpP->tailAdoptWaits() > w0.load()) break;
+                if (park == AfterWake && wakeDone.load()) break;
+                if (std::chrono::steady_clock::now() >= until) { safety.store(true); break; }
+                std::this_thread::yield();
+            }
+            leftSeq.store(++seq);
+        };
+        auto stay = std::make_shared<twPluginSlotProcessor>(
+            env, [] { return std::unique_ptr<twPlugin>(new CountingGen()); }, twPluginIoLayout{ 0, 2 });
+        stay->setChannelCount(2);
+        stay->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+        stay->setLiveOwned(true);
+        auto dep = std::make_shared<twPluginSlotProcessor>(
+            env, [&hook]() -> std::unique_ptr<twPlugin> {
+                auto *g = new ParkGen(); g->hook = hook; return std::unique_ptr<twPlugin>(g); },
+            twPluginIoLayout{ 0, 2 });
+        dep->setChannelCount(2);
+        dep->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 64, 2));
+        dep->setLiveOwned(true);
+
+        auto track = [&](const std::shared_ptr<twPluginSlotProcessor> &p, const char *nm) {
+            twLiveTrackPlan f; f.name = nm; f.channels = 2;
+            f.inserts.push_back(p); f.insertLin.push_back(0);
+            return f;
+        };
+        auto makePlan = [&](bool withDep, bool withTail) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->transport.playing = true;
+            plan->tracks.push_back(track(stay, "stay"));
+            if (withDep) plan->tracks.push_back(track(dep, "dep"));
+            twLiveTrackPlan sum; sum.name = "live sum"; sum.channels = 2;
+            for (int i = 0; i < (int)plan->tracks.size(); ++i) sum.liveChildren.push_back(i);
+            plan->tracks.push_back(std::move(sum));
+            plan->outputTrack = (int)plan->tracks.size() - 1;
+            if (withDep && withTail) {
+                plan->fluxTracks = { 1 };
+                plan->fluxTag    = 7;
+                plan->tailTracks = { 1 };
+            }
+            return plan;
+        };
+        auto p1 = makePlan(true, false);
+        auto p2 = makePlan(true, true);
+        auto p4 = makePlan(false, false);   // the plan that drops the tail
+        if (!p1->finalize() || !p2->finalize(p1.get()) || !p4->finalize(p2.get())) return out;
+        auto tail = std::make_shared<twLiveTail>(2, (length_t)rate * 4, 120, false, (length_t)rate);
+        p2->tail = tail;
+
+        ring.reset(2, (std::uint32_t)BLOCK, p1->requiredRingDepth());
+        LiveGraphPump pump(ring, clock);
+        pumpP = &pump;
+        played = NF;
+        clock.stamp(NF - BLOCK, NF, 0);
+        clock.setCycle(0, -1);
+        int guard = 0;
+        auto pumpStep = [&] { if (!pump.renderOneBlock()) tick(); ++guard; };
+        pump.setPlan(p1);
+        while (played < NF + 16 * BLOCK && guard < 100000) pumpStep();
+        pump.setPlan(p2);
+        while (tail->state() == twLiveTail::State::Pending && guard < 200000) pumpStep();
+        if (tail->state() != twLiveTail::State::Running) return out;
+        pump.stepTailWorkerForTest(4);   // the hand-off's pre-roll and a few blocks, unparked
+        for (int i = 0; i < 4; ++i) pumpStep();
+
+        const std::uint64_t b0 = twLiveTail::blockedWaitsForTest();
+        const std::uint64_t e0 = pump.tailAdoptWaitExpiries();
+        const std::uint64_t c0 = pump.tailCancels();
+        w0.store(pump.tailAdoptWaits());
+        std::thread wk;
+        if (park != None) {
+            armed.store(true);
+            wk = std::thread([&] {
+                tlParkWorker = true;
+                pump.stepTailWorkerForTest(1);
+            });
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!parked.load() && std::chrono::steady_clock::now() < until)
+                std::this_thread::yield();
+            out.parked = parked.load();
+            if (!out.parked) { armed.store(false); wk.join(); return out; }
+        }
+        twLiveTail::setUnboundedWaitsForTest(unbounded);
+        pump.setPlan(p4);
+        (void)pump.renderOneBlock();   // the adoption: the wait, if any, is here
+        out.wakeSeq = ++seq;
+        wakeDone.store(true);
+        twLiveTail::setUnboundedWaitsForTest(false);
+        if (wk.joinable()) wk.join();
+        for (int i = 0; i < 8; ++i) pumpStep();
+
+        out.ran           = true;
+        out.leftSeq       = leftSeq.load();
+        out.safetyRelease = safety.load();
+        out.waits         = pump.tailAdoptWaits() - w0.load();
+        out.expiries      = pump.tailAdoptWaitExpiries() - e0;
+        out.blocked       = twLiveTail::blockedWaitsForTest() - b0;
+        out.cancels       = pump.tailCancels() - c0;
+        out.cancelled     = tail->state() == twLiveTail::State::Cancelled;
+        return out;
+    };
+    auto show = [](const char *tag, const Out &o) {
+        printf("  %s: ran=%d parked=%d safety=%d waits=%llu expiries=%llu blockedWaits=%llu "
+               "cancels=%llu cancelled=%d workerLeft#%d wakeReturned#%d\n",
+               tag, (int)o.ran, (int)o.parked, (int)o.safetyRelease,
+               (unsigned long long)o.waits, (unsigned long long)o.expiries,
+               (unsigned long long)o.blocked, (unsigned long long)o.cancels, (int)o.cancelled,
+               o.leftSeq, o.wakeSeq);
+    };
+
+    {
+        const Out o = run(None, false, 0);
+        show("(0) no park", o);
+        CHECK(o.ran && o.waits == 0 && o.expiries == 0 && o.blocked == 0,
+              "QBX-542 (0): a plan dropping a tail whose worker is idle adopts with no wait, none counted");
+        CHECK(o.cancels == 1 && o.cancelled,
+              "QBX-542 (0): ...and the dropped tail is cancelled");
+    }
+    {
+        const Out o = run(OnCount, true, 5000);
+        show("(a) released on the count", o);
+        CHECK(o.ran && o.parked && !o.safetyRelease,
+              "QBX-542 (a): the worker parked inside its block and was released by the count");
+        CHECK(o.waits == 1 && o.expiries == 0,
+              "QBX-542 (a): the adoption's wait on the worker's block is COUNTED once, not expired");
+        CHECK(o.leftSeq >= 0 && o.leftSeq < o.wakeSeq,
+              "QBX-542 (a): ...and the adoption waited: the worker left its block before the wake returned");
+        CHECK(o.blocked == 1 && o.cancels == 1 && o.cancelled,
+              "QBX-542 (a): a counted wait for the sweep's park too, and the dropped tail cancelled");
+    }
+    {
+        const Out o = run(AfterWake, true, 10000);
+        show("(b) released after the wake (unbounded)", o);
+        CHECK(o.ran && o.parked && !o.safetyRelease,
+              "QBX-542 (b): the worker parked inside its block until the wake returned");
+        CHECK(o.waits == 1 && o.expiries == 1,
+              "QBX-542 (b): a wait that ran out with the worker in its block is counted as a wait AND an expiry");
+        CHECK(o.wakeSeq >= 0 && o.wakeSeq < o.leftSeq && o.blocked == 1 && o.cancelled,
+              "QBX-542 (b): ...the adoption went on (the wake returned first), the tail cancelled");
+    }
+    {
+        const Out o = run(AfterWake, false, 30000);
+        show("(c) released after the wake (product budget)", o);
+        CHECK(o.ran && o.parked && !o.safetyRelease && o.waits == 1 && o.expiries == 1 &&
+                  o.wakeSeq < o.leftSeq,
+              "QBX-542 (c): under the product's budget (kAdoptWaitSpins) the expiry is counted the same");
+    }
+}
+
 int main(int argc, char **argv)
 {
     // `playback_test --sweep <context>.<event>` runs one pair of the sweep
@@ -2772,6 +3002,12 @@ int main(int argc, char **argv)
     // `playback_test --qbx544` runs only QBX-544's cases (the seek run).
     if (argc > 1 && std::string(argv[1]) == "--qbx544") {
         runQbx544(env);
+        printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    // `playback_test --qbx542` runs only QBX-542's cases (the adoption wait).
+    if (argc > 1 && std::string(argv[1]) == "--qbx542") {
+        runQbx542(env);
         printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -14358,6 +14594,9 @@ int main(int argc, char **argv)
 
     // QBX-544 (plan 61 §3.7): the seek run's not-ready cases, forced.
     runQbx544(env);
+
+    // QBX-542 (plan 61 O8): the pump's adoption wait on the tail's worker, counted.
+    runQbx542(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and
