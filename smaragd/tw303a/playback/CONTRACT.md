@@ -1015,15 +1015,23 @@ Invariants:
     - no case monitors an audio input through a disarm while playing
     [NC-22.1]; a worker slower than the pump's slack at the FIRST block
     (`starved`) is counted, not faded [NC-22.2]; the early silence end is
-    unit-untested (no case has a generator-free departing member) [NC-22.3],
-    and so is a departing member with frozen inputs (a folder's unarmed
-    children: read with the pump's try-lock, a miss silence and counted,
-    `frozenMisses()` on the tail) [NC-22.4].
+    unit-untested (no case has a generator-free departing member) [NC-22.3];
+    a departing member with frozen inputs (a folder's unarmed children:
+    read with the pump's try-lock, a miss silence and counted,
+    `frozenMisses()` on the tail) is swept since QBX-541 [NC-22.4].
     SWEPT (QBX-498, inv. 37): a worker slower than the first block is the
     forced-timeout cell `departing.inblock.seek.timeout` (P2=1000: the staying
-    latent chain silent 1000 frames, P3=1). Not in the sweep: a device-stream
-    input, a generator-free departing member, frozen inputs (the fixture has
-    none of them); each item's label is in the register below inv. 46.
+    latent chain silent 1000 frames, P3=1). A departing member with frozen
+    inputs is `frozen.steady.disarm` (QBX-541; passes): heavy plays an
+    unarmed child's frozen pages and no note of its own, then departs; the
+    RT hears it without a gap through the hand-off, the claim and the
+    re-summed page, and, held beside the pin, the tail's record carries the
+    frozen material up to the pages' end and silence from exactly there
+    (its reads past the last page: every such block counted once in the
+    tail's `frozenMisses()`, none in the pump's). Sabotaged: the tail's
+    render state not counting its misses fails that cell alone. Not in the
+    sweep: a device-stream input, a generator-free departing member (the
+    fixture has neither); each item's label is in the register below inv. 46.
 
 23. A BUSY PAGE CACHE AT A PAGE CROSSING IS NOT A MISS (QBX-464). The RT's
     page lookup (`updateFrozenPage()`) is `twComponent::getPageIfExists()`, a
@@ -1524,14 +1532,28 @@ Invariants:
       (Top armed inside Fold's job, its chase slow too: one hand-in, claimed
       within a step, no chase miss).
       NOT COVERED: an arrival when the job holds 16 members stays on the
-      pump (`full()`) [NC-29.4]; a member whose combine source is half
-      parted (some of its parts a tail's) is not combined [NC-29.5]; one
+      pump (`full()`), swept since QBX-541 (below) [NC-29.4]; a member whose
+      combine source is half parted (some of its parts a tail's) is not
+      combined [NC-29.5]; one
       member at a time attaches to a tail (another member's departing part
       is dropped to the pump's rules, inv. 36 (c)'s form) [NC-29.6]; a
       cancelled member's processor that lands on the plan's output track is
       not masked [NC-29.7]; a combined member renders all its tracks in one
       step, so a heavy member can give up its bound where two separate
-      members would not [NC-29.8].
+      members would not [NC-29.8]. (QBX-541 measured NC-29.7 in a sweep
+      cell it did not pin - heavy's effect moved onto the output track while
+      the cancelled member's worker is still inside its last block: the
+      pump renders the effect there beside the worker's own render of it,
+      P1=4; see plan 61 §7's capacity entry.)
+      SWEPT (QBX-541): the `full()` arrival is `full.steady.arm` (passes):
+      one job that has accepted 16 hand-ins (a slow anchor member keeping
+      it running, 15 light arrivals, each claimed before the next and handed
+      back, so the pump's member table has room and the job's own limit is
+      what refuses) meets kid's arm, which the pump chases - held beside
+      the pin: the one job, 15 hand-ins before and after, the arrival's
+      first render the pump's, and it sounds to the window's end.
+      Sabotaged: the pump's `full()` test removed (the arrival masked as a
+      member no job holds, never rendered) fails that cell alone.
       NO WORKER, NO JOIN: a synchronous harness that drives
       `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
       (QBX-443 / QBX-453's gates run there unchanged).
@@ -2804,7 +2826,10 @@ Invariants:
     (`playback/tests/live_sweep.cc`, run as `playback_sweep.<context>.<event>`,
     one ctest entry per pair), never only a hand-written pairwise case. A
     cell is (the target's owner state, its phase, a second event): contexts
-    pump, arriving, rechased, departing, released, takenback; phases steady,
+    pump, arriving, rechased, departing, released, takenback, and (QBX-541)
+    full (a join job that has accepted kMaxMembers hand-ins; its event an
+    arm) and frozen (a member playing a frozen input; its event a disarm);
+    phases steady,
     posted, inblock (the worker parked inside the target's render, the
     pump's wake on a second thread), complete, reopened, cancelled; events
     arm, disarm, lag and alignment grow and shrink, seek, wrap, and
@@ -2868,7 +2893,9 @@ Invariants:
     `released.steady.wrap`, U1) [NC-37.2]; PDC's backing delay D and its
     flips (a sweep plan moves one lag, not the graph's alignment) [NC-37.3];
     a real re-freeze time (the model's is fixed) [NC-37.4]; device inputs
-    [NC-37.5]; frozen inputs, pages and spans [NC-37.6]; Windows and macOS
+    [NC-37.5]; frozen inputs (beyond one departing member's pages, read by
+    its tail: `frozen.steady.disarm`, QBX-541), pages and spans [NC-37.6];
+    Windows and macOS
     [NC-37.7].
 38. EVERY TRACK OF THE LIVE LANE HAS ONE OWNER (QBX-499, plan 61 O1, M1) -
     MAINTAINED BY THE PUMP, AND SINCE M2 (QBX-500, inv. 43) THE PUMP'S ONE
@@ -3146,7 +3173,7 @@ per label, so the growth of §7 is visible.
     NC-22.1   s7 live-input                                   - a departing member's device-stream input ends at the hand-off
     NC-22.2   failing departing.inblock.seek.timeout QBX-513  - a worker slower than the pump's slack at the tail's first block
     NC-22.3   s7 sweep-fixture-limits                         - the tail's early silence end (no generator-free departing member)
-    NC-22.4   s7 gate-owed-departing-frozen-inputs            - a departing member with frozen inputs
+    NC-22.4   cell frozen.steady.disarm                       - a departing member with frozen inputs
     NC-23.1   s7 frozen-page-misses                           - a crossing while the held page is stale
     NC-23.2   s7 frozen-page-misses                           - a cache lock held through a page's last quarter
     NC-23.3   s7 frozen-page-misses                           - no look-ahead after the held page was dropped
@@ -3158,7 +3185,7 @@ per label, so the growth of §7 is visible.
     NC-29.1   s7 triples                                      - chosen triples and a threaded run (QBX-536)
     NC-29.2   cell arriving.posted.aligngrow                  - an arriving root's alignDelay moving during the job
     NC-29.3   s7 sweep-model-limits                           - an arriving root's frozen read offsets moving during the job
-    NC-29.4   s7 capacity-and-combine                         - an arrival when the job holds 16 members (full())
+    NC-29.4   cell full.steady.arm                            - an arrival when the job holds 16 members (full())
     NC-29.5   s7 capacity-and-combine                         - a half-parted combine source is not combined
     NC-29.6   s7 capacity-and-combine                         - one member at a time attaches to a tail
     NC-29.7   s7 capacity-and-combine                         - a cancelled member's processor on the output track is not masked

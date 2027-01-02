@@ -103,6 +103,16 @@
 //     live track with a cheap chase, tail or take-back
 //     (live_handback_wrap_staying); a chase longer than the pump's slack is
 //     the accepted not-ready-in-time case, with or without a tail.
+//  QBX-541 (playback invs. 29 and 22): TWO NEW CONTEXTS, one cell each, no
+//     other cell moved. `full.steady.arm`: a join job that has accepted
+//     kMaxMembers (16) hand-ins - an anchor slow enough to keep it running
+//     and 15 light arrivals, each claimed before the next, then handed back
+//     - meets one more arrival (kid's arm), which the pump chases (full()).
+//     `frozen.steady.disarm`: heavy plays a frozen input (an unarmed
+//     child's pages, no note of its own) and departs; the tail reads it,
+//     and its reads past the last frozen page are silence in its record and
+//     counted on the tail (frozenMisses()). Both pass; each holds its own
+//     check beside the pin. 140 cells, 68 pass, 72 fail.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -241,3 +251,5 @@
     { "takenback.steady.alignshrink", "P1=0 P2=0/0/0 P3=0 P4=881 lock=0 to=0" },
     { "takenback.steady.seek", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },
     { "takenback.steady.wrap", "P1=0 P2=0/0/0 P3=0 P4=3401 lock=0 to=0" },   // QBX-543: sweep-model limit (future pulls, pump class)
+    { "full.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "frozen.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },

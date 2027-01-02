@@ -1458,14 +1458,23 @@ ticket.
   before. This plan neither fixes nor gates them.
 - **Triples of events.** (`s7:triples`) The sweep generates pairs only;
   chosen triples and their continuous threaded run under load are QBX-536.
-- **The job's capacity and combine limits.** (`s7:capacity-and-combine`) An
-  arrival when the join worker's job holds 16 members stays on the pump
-  (`full()`); a member whose combine source is half parted is not combined;
+- **The job's capacity and combine limits.** (`s7:capacity-and-combine`) A
+  member whose combine source is half parted is not combined;
   one member at a time attaches to a tail; a cancelled member's processor
   that lands on the plan's output track is not masked; a combined member
   renders all its tracks in one step, so a heavy one can give up its bound
-  where two members would not (playback inv. 29). Gate owed, QBX-541, for
-  the `full()` case and the unmasked cancelled processor on the output track.
+  where two members would not (playback inv. 29). (An arrival when the join
+  worker's job holds 16 members stays on the pump, `full()`: swept since
+  QBX-541, `full.steady.arm`.) QBX-541 measured the unmasked cancelled
+  processor in a sweep cell it did not pin: heavy's EFFECT moved onto the
+  output track (in the product, move-plugin onto the master lane; an
+  instrument may not go there) by a republish while the cancelled member's
+  worker is still inside its last block, the pump rendering blocks
+  meanwhile, is rendered by the pump there and then by the worker at its
+  old position - P1=4, two renderers. Reported to the author, not
+  confirmed at product level (no product counter shows it: the pump's
+  `ownerPredicateConflicts()`, 5 in that cell, is not in describe()); its
+  gate and its fix are not placed yet.
 - **The sweep fixture's limits.** (`s7:sweep-fixture-limits`) The fixture
   has no positional source (the metronome), no parent left out of a
   pre-roll set beside a staying child, and no generator-free departing
@@ -1473,7 +1482,8 @@ ticket.
   starting as before (playback inv. 24) and the tail's early silence end
   (inv. 22) are not swept, and no qxa asserts them.
 - **The sweep's model limits.** (`s7:sweep-model-limits`) The sweep models
-  no frozen inputs, pages or spans (playback inv. 37): an arriving root's
+  no frozen inputs (but one departing member's pages, read by its tail:
+  `frozen.steady.disarm`, QBX-541), pages or spans (playback inv. 37): an arriving root's
   frozen read offsets moving during the job (inv. 29) and what the RT does
   with frozen material are outside its model. Its wrap is a jump with
 no cycle on the clock and no ticket, so it shows a heavy member's chase at
@@ -1482,10 +1492,6 @@ a wrap as pump-class silence only: `departing.*.wrap` and
 (the tail's restart runs before the run switch; `pump.steady.wrap` starves
 instead) - §3.7's case 2, accepted (QBX-543), gated for a cheap chase by
 `live_handback_wrap_staying`.
-- **A departing member with frozen inputs: gate owed, QBX-541.**
-  (`s7:gate-owed-departing-frozen-inputs`) A folder's unarmed children under
-  a departing member are read with the pump's try-lock, a miss silence and
-  counted (`frozenMisses()`, playback inv. 22); no case reaches it.
 - **Take-back paths gated by a unit case only.** (`s7:takeback-unit-only`)
   The late answer to a take-back ask (`playback_test` "QBX-454" (8l)) and the
   no-show of an anticipated wrap ((8x)) are gated by the unit case; no qxa
@@ -1867,6 +1873,11 @@ job merge.)
   `playback_test` cases (8u), (11a), (11b); O7's sweep cell does not reach
   them, the reasons in inv. 34), and (4) to `qxa
   live_takeback_inflight_freeze`.
+  CORRECTION (QBX-541, 2027-01-02): `s7:gate-owed-departing-frozen-inputs`
+  is paid and gone - inv. 22's NC-22.4 is the cell `frozen.steady.disarm`;
+  inv. 29's NC-29.4 (`full()`) is the cell `full.steady.arm`. NC-29.7 (the
+  unmasked cancelled processor on the output track) stays with
+  `s7:capacity-and-combine`: its sweep cell shows two renderers (§7).
 - **Tags, not prose parsing.** The M0 row's "each item gains its sweep cell
   id" was done by `SWEPT` paragraphs, which a checker cannot tie to an
   item; every item now carries `[NC-<inv>.<n>]` and one register row
