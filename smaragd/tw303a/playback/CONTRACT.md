@@ -2119,7 +2119,28 @@ Invariants:
     run (a note held past the cap is chased where it restarts, QBX-445). (10) a 27x
     departing instrument restarted on the pump at a seek: the staying track
     dark 6144 frames, as with the track still armed (6144), and the tail
-    goes on (no run-out). "QBX-485 (inv. 34)" (7c): the retake window's
+    goes on (no run-out). QBX-540: (8u) the ask ahead of a wrap withdrawn
+    (the cycle off, the monitor not answering), then an announced seek's
+    take-back: unretaken by the pump's next wake, the seek finds the tail
+    Complete (no-shows 2: the withdrawal and the unretake) and restarts it
+    bit-identically (0 of 47104 frames differ); (11a) an unticketed seek's
+    request first, the RT's jump inside the pump's next wake (its own work
+    ending past the jump): a reposition, never a catch-up, bit-identical
+    from the seek; (11b) the RT's jump (20 blocks) inside the restart a
+    take-back answer lets the pump make after such a request: the restart
+    reaches 2048 frames, not the jumped clock, and the next wake restarts
+    the tail at the seek. Sabotage, each arm built from its own saved bytes
+    and failing its case alone: the withdrawn ask forgotten (the seek finds
+    the tail in Restart, no-shows 1); the catch-up excuse without
+    `tailSeekExpected_` (a catch-up, no restart, every frame after the seek
+    differs); the restart's reach without the guard (22528 frames).
+    `live_takeback_inflight_freeze`: inv. 104's `set-arm-interleave
+    mode="dependent"` armed after the claim, fired by the take-back of the
+    announced seek: `liveOwnedRefusals=0`, one take-back; the ownership
+    taken before the exclusion (sabotaged) fails it 3 of 3 with a refusal,
+    while `live_arm_inflight_freeze`, `live_handback_seek_restart`,
+    `_no_doubling`, `_wrap_claim` and `_wrap_staying` pass.
+    "QBX-485 (inv. 34)" (7c): the retake window's
     verdicts, and a pull over pages on both sides of a take-back, 0 frames
     off with 3 hard edges. `live_handback_seek_restart` (S), (H), (P) and
     (C) (the seek after the claim, waited for with `wait-live-handback`): no
@@ -2150,7 +2171,9 @@ Invariants:
     no-show (8x) - no qxa switches the cycle off inside the window
     [NC-34.2]; a take-back `aboutToSeek()` makes while the pump withdraws an
     ask is unretaken too (the seek then restarts the tail from Complete, as
-    a seek before the claim; no arm reaches that order) [NC-34.3]. (2) The
+    a seek before the claim), GATED BY THE UNIT CASE `playback_test` (8u)
+    (QBX-540; stepped: the sweep's wrap carries no cycle end, so the ask and
+    its withdrawal never run there), no qxa [NC-34.3]. (2) The
     restart's chase pre-roll is charged to the live thread at a seek, like
     an armed heavy track's (a seek already re-chases every live track
     there); a budgeted or worker-side restart that still meets the first
@@ -2158,7 +2181,10 @@ Invariants:
     (a caller that moves the engine without `setGlobalLocatorPos()`) after
     the claim is a pump-side ask, as a wrap; the product has no such caller
     [NC-34.5]. (4) The order inside the take-back (ownership last) is the
-    arm's; no gate sabotages it [NC-34.6]. (5) CORRECTED BY QBX-538 ((e)
+    arm's, GATED BY `live_takeback_inflight_freeze` (QBX-540: inv. 104's
+    seam at the take-back; a qxa because the order is the monitor's and what
+    it protects is a root page's freeze in flight, which the sweep does not
+    model) [NC-34.6]. (5) CORRECTED BY QBX-538 ((e)
     below): a seek BACK by less than the pump's lead plus a block was not
     repositioned, with or without a tail in flight, and every live track was
     silent for the seek's length. (6) Two guards are
@@ -2166,7 +2192,12 @@ Invariants:
     the queued run: the jump after that request is never excused as a
     catch-up (`tailSeekExpected_`), and the restart does not render on past
     a clock that jumped by more than the catch-up bound (both sabotaged
-    together: `live_handback_seek_restart` 6 of 6 passed) [NC-34.8]. (7) The
+    together: `live_handback_seek_restart` 6 of 6 passed). SINCE QBX-538
+    they act only at an UNTICKETED seek ((e)). GATED BY THE UNIT CASES
+    `playback_test` (11a) and (11b) (QBX-540; stepped: each acts only when
+    the RT's jump lands inside a chosen pump step, the request first, which
+    the sweep's generated events - its seek requests after its jump - do not
+    reach), no qxa [NC-34.8]. (7) The
     arm window and `wholeTag` are gated only by the unit verdicts and by (W)
     under load (the stale page is served in about 3 runs of 8 under 10
     spinners, so a sabotaged arm fails in about 1 of 8) [NC-34.9]. Windows
@@ -3132,11 +3163,11 @@ per label, so the growth of §7 is visible.
     NC-33.2   s7 resampling-platforms                         - Windows and macOS
     NC-34.1   s7 takeback-unit-only                           - a late answer to a take-back ask: no qxa
     NC-34.2   s7 takeback-unit-only                           - the no-show of an anticipated wrap: no qxa
-    NC-34.3   s7 gate-owed-takeback                           - a take-back while the pump withdraws an ask
+    NC-34.3   s7 takeback-unit-only                           - a take-back while the pump withdraws an ask
     NC-34.4   s7 seeks-wraps                                  - the restart's pre-roll charged to the live thread at a seek
     NC-34.5   s7 unannounced-seek-caller                      - a seek the monitor is not told of first
-    NC-34.6   s7 gate-owed-takeback                           - the order inside the take-back
-    NC-34.8   s7 gate-owed-takeback                           - the two defensive guards at a seek
+    NC-34.6   qxa live_takeback_inflight_freeze               - the order inside the take-back
+    NC-34.8   s7 takeback-unit-only                           - the two defensive guards at a seek
     NC-34.9   qxa live_handback_seek_restart                  - the arm window and wholeTag, (W) under load
     NC-34.10  s7 resampling-platforms                         - Windows and macOS
     NC-35.1   failing rechased.cancelled.disarm QBX-513       - the deferral, reached only after a cancel

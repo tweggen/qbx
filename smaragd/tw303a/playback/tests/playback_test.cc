@@ -13337,6 +13337,23 @@ int main(int argc, char **argv)
             // fader move) while the tail runs (0: never).
             bool        keyed      = false;
             int         republishAfter = 0;
+            // QBX-540 (playback inv. 34 (1)): `unretakeSeek` - the monitor's
+            // aboutToSeek() takes the claimed tail back 2 blocks before the
+            // seek (seekWhen), while the pump has just WITHDRAWN its ask for a
+            // wrap that did not come; a pump wake runs in between, then the
+            // monitor's seeked() (holdForSeek()) and the seek.
+            bool        unretakeSeek = false;
+            // QBX-540 (inv. 34 (6)): `jumpInWake` - an unticketed seek's OWN
+            // REQUEST first (requestReposition(), the clock not moved), and
+            // the RT's jump made while the pump renders the staying member in
+            // its next wake (the RT jumping while the pump works).
+            bool        jumpInWake = false;
+            // `jumpInRestart` (> 0): the pump's ask after a wrap not seen
+            // coming is followed, before the monitor's answer, by an
+            // unticketed seek's own request; the RT jumps forward by this much
+            // while the pump renders the departing member inside the restart
+            // the answer lets it make.
+            std::int64_t jumpInRestart = 0;
         };
         struct Out {
             std::vector<float> rec;
@@ -13369,6 +13386,14 @@ int main(int argc, char **argv)
             // republish under the running tail (Dep, Stay); -1 = not seen.
             std::int64_t  depLineHandoff = -1, depLineRepublish = -1, stayLineRepublish = -1;
             bool          republishedRunning = false;
+            // QBX-540: (8u) the tail's state when the seek reaches the pump
+            // (-1 = not seen) and whether the take-back was made; (11a) the
+            // hook fired inside the pump's wake; (11b) the first restart's
+            // reach (frames written from its start) once it returned, and
+            // whether the clock jumped inside it.
+            int           stateAtSeek = -1;
+            bool          unretakeTookBack = false, hookFired = false;
+            std::int64_t  restartReach = -1, restartAt = -1;
         };
 
         auto run = [&](const Opt &o) {
@@ -13381,10 +13406,29 @@ int main(int argc, char **argv)
             bool inPump = false;
             bool *inPumpP = &inPump;
 
+            // QBX-540: a hook run once at the top of a render, armed by the
+            // case: `stayHook` on the staying member's render inside a pump
+            // wake, `restartHook` on the departing member's inside the pump's
+            // own tail restart. Each disarms itself before it runs.
+            std::function<void()> stayHook, restartHook;
+            std::function<void()> *stayHookP = &stayHook;
+            std::function<void()> *restartHookP = &restartHook;
+            struct HookedCounting : CountingGen {
+                std::function<void()> *hook; bool *inPump;
+                using CountingGen::process;
+                void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                             const audio::twEventList &ev, audio::twEventOut &eo,
+                             const audio::twProcessContext &ctx) override
+                {
+                    if (*inPump && *hook) { auto h = std::move(*hook); *hook = nullptr; h(); }
+                    CountingGen::process(in, ob, n, ev, eo, ctx);
+                }
+            };
             CountingGen **staySlot = new CountingGen *(nullptr);
             auto stay = std::make_shared<twPluginSlotProcessor>(
-                env, [staySlot]() -> std::unique_ptr<twPlugin> {
-                    CountingGen *g = new CountingGen(); *staySlot = g;
+                env, [staySlot, stayHookP, inPumpP]() -> std::unique_ptr<twPlugin> {
+                    HookedCounting *g = new HookedCounting(); *staySlot = g;
+                    g->hook = stayHookP; g->inPump = inPumpP;
                     return std::unique_ptr<twPlugin>(g); },
                 twPluginIoLayout{ 0, 2 });
             stay->setChannelCount(2);
@@ -13402,6 +13446,7 @@ int main(int argc, char **argv)
             struct CountedVoice : VoiceGen {
                 std::atomic<std::int64_t> *pf; std::atomic<int> *pr; bool *inPump;
                 std::atomic<std::int64_t> *rf; std::atomic<int> *rr;
+                std::function<void()> *hook = nullptr;
                 void reset() override
                 {
                     if (*inPump) (LiveGraphPump::inTailRestartForTest() ? rr : pr)->fetch_add(1);
@@ -13412,6 +13457,9 @@ int main(int argc, char **argv)
                              const audio::twEventList &ev, audio::twEventOut &eo,
                              const audio::twProcessContext &ctx) override
                 {
+                    if (*inPump && hook && *hook && LiveGraphPump::inTailRestartForTest()) {
+                        auto h = std::move(*hook); *hook = nullptr; h();
+                    }
                     if (*inPump)
                         (LiveGraphPump::inTailRestartForTest() ? rf : pf)->fetch_add((std::int64_t)n);
                     VoiceGen::process(in, ob, n, ev, eo, ctx);
@@ -13450,6 +13498,7 @@ int main(int argc, char **argv)
                     auto *g = new CountedVoice();
                     g->pf = pumpFramesP; g->pr = pumpResetsP; g->inPump = inPumpP;
                     g->rf = restartFramesP; g->rr = restartResetsP;
+                    g->hook = restartHookP;
                     return std::unique_ptr<twPlugin>(g); },
                 twPluginIoLayout{ 0, 2 });
             dep->setChannelCount(2);
@@ -13555,6 +13604,10 @@ int main(int argc, char **argv)
             std::int64_t completeAt = -1, takeBackSeenAt = -1;
             while (sim.played < out.disarmAt + (std::int64_t)o.afterBlocks * BLOCK && guard < 200000) {
                 pumpStep();
+                // QBX-540 (11b): the reach of the first restart the pump made
+                // after the ask, read as it returned (before the next wake).
+                if (o.jumpInRestart > 0 && tail && out.restartReach < 0 && pump.tailPumpRestarts() >= 1)
+                    out.restartReach = (std::int64_t)tail->written();
                 if (tail && out.handoffAt < 0 && tail->state() != twLiveTail::State::Pending) {
                     if (const twLivePlan::DelayLine *l = p2->findDelayLine(1, -1))
                         out.depLineHandoff = (std::int64_t)l->held();
@@ -13587,6 +13640,18 @@ int main(int argc, char **argv)
                     cycleOff = true;
                     clock.setCycle(0, -1);
                 }
+                // QBX-540 (8u): the monitor's aboutToSeek(), 2 blocks before the
+                // seek: the claimed tail TAKEN BACK (re-owned, Restart with no
+                // position, the tail plan republished) while the pump has just
+                // withdrawn its ask ahead of a wrap that did not come. The
+                // pump's wakes in between see it out of the wrap window.
+                if (o.unretakeSeek && tail && released && !out.unretakeTookBack && !seeked &&
+                    o.seekWhen >= 0 && sim.played >= o.seekWhen - 2 * (std::int64_t)BLOCK) {
+                    out.unretakeTookBack = tail->state() == twLiveTail::State::Released;
+                    dep->setLiveOwned(true);
+                    (void)tail->retake(-1);
+                    pump.setPlan(p3);
+                }
                 if ((o.seekFwd > 0 || o.seekBack > 0) && !seeked &&
                     ( o.seekWhen >= 0
                           ? sim.played >= o.seekWhen
@@ -13618,14 +13683,45 @@ int main(int argc, char **argv)
                         (void)tail->retake(-1);
                         pump.setPlan(p3);
                     }
-                    sim.start(out.seekAt);
-                    if (o.seekFwd > 0) pump.requestReposition();
+                    // QBX-540 (8u): then the monitor's seeked(): the claim held
+                    // for the seek unless the tail waits in Restart.
+                    if (o.unretakeSeek && tail && out.unretakeTookBack) {
+                        out.stateAtSeek = (int)tail->state();
+                        if (!tail->seekHeld() && tail->state() != twLiveTail::State::Restart)
+                            tail->holdForSeek();
+                    }
+                    if (o.jumpInWake && o.seekFwd > 0) {
+                        // QBX-540 (11a): the seek's own request first (the RT not
+                        // moved), the jump while the pump renders its next wake.
+                        pump.requestReposition();
+                        const std::int64_t to = out.seekAt;
+                        stayHook = [&out, &sim, to] {
+                            out.hookFired = true;
+                            out.seekRec   = sim.rec.size();
+                            sim.start(to);
+                        };
+                    } else {
+                        sim.start(out.seekAt);
+                        if (o.seekFwd > 0) pump.requestReposition();
+                    }
                 }
                 // QBX-485: the monitor's poll, emulated: the pump ASKED for the
                 // members back (a reposition it saw after the claim); the
                 // monitor answers `takeBackDelay` blocks later.
                 // QBX-487: answered whenever asked - ahead of a wrap too.
                 if (o.takeBack == 2 && released && tail && tail->takeBackWanted() >= 0) {
+                    if (takeBackSeenAt < 0 && o.jumpInRestart > 0 && !restartHook && !out.hookFired) {
+                        // QBX-540 (11b): an unticketed seek's own request while
+                        // the ask waits (the RT not moved); its jump lands
+                        // while the pump renders the restart the answer allows.
+                        pump.requestReposition();
+                        const std::int64_t by = o.jumpInRestart;
+                        restartHook = [&out, &sim, by] {
+                            out.hookFired = true;
+                            out.restartAt = sim.played;
+                            sim.start(sim.played + by);
+                        };
+                    }
                     if (takeBackSeenAt < 0) takeBackSeenAt = sim.played;
                     if (sim.played >= takeBackSeenAt + (std::int64_t)o.takeBackDelay * BLOCK) {
                         dep->setLiveOwned(true);
@@ -13854,6 +13950,7 @@ int main(int argc, char **argv)
             // waits for the claim, which the reference has none of).
             Opt ref = o; ref.tail = false; ref.release = false; ref.takeBack = 0;
             ref.seekWhen = t.seekFrom;
+            ref.unretakeSeek = false; ref.jumpInWake = false; ref.jumpInRestart = 0;   // QBX-540
             const Out r = run(ref);
             show(tag, t);
             const std::size_t at = t.seekRec;
@@ -14089,6 +14186,94 @@ int main(int argc, char **argv)
             CHECK(t.pumpFramesOnD == 0 && t.restartFramesOnD == 0 && t.released == 0,
                   "QBX-487 (8x): no one renders the member while it waits (no restart was made), "
                   "and nothing renders a released processor");
+        }
+        // (8u) QBX-540 (playback inv. 34 (1), [NC-34.3]): A TAKE-BACK
+        // aboutToSeek() MAKES WHILE THE PUMP WITHDRAWS AN ASK. The tail
+        // claimed long before the cycle end; the pump asks for the member
+        // back ahead of the wrap, the monitor does not answer (its poll is
+        // late), and the cycle is switched off inside the window: the pump
+        // WITHDRAWS the ask (Released, nothing taken back yet). Then a seek is
+        // announced: aboutToSeek() takes the member back (Restart, no
+        // position), and the pump's next wake - out of the window, not the
+        // seek's - UNRETAKES it too (Complete, the old buffer as it was); the
+        // monitor's seeked() holds the claim, and the seek restarts the tail
+        // from Complete, as a seek before the claim: bit-identical to the pump
+        // rendering the member through the same seek. Why stepped, not a sweep
+        // cell: the sweep's wrap carries no cycle end on the clock (plan 61
+        // §7 sweep-model-limits), so anticipateWrap() - the ask and its
+        // withdrawal - never runs in it.
+        {
+            Opt k; k.afterBlocks = 100; k.cycleEnd = 30; k.cycleOffAt = 26;
+            k.workerFirst = 400; k.workerStep = 64; k.release = true; k.takeBack = 2;
+            k.takeBackDelay = 1000;   // the monitor never answers the ask
+            k.unretakeSeek = true; k.seekFwd = 20 * BLOCK;
+            k.seekWhen = NF + 16 * (std::int64_t)BLOCK + 30 * (std::int64_t)BLOCK;
+            const Out t = restartCase("(8u) a take-back while the pump withdraws an ask", k, true);
+            printf("  (8u) took back %d; state at the seek %d (Complete %d); wrap asks %llu, "
+                   "no-shows %llu, take-backs %llu (late %llu)\n",
+                   (int)t.unretakeTookBack, t.stateAtSeek, (int)twLiveTail::State::Complete,
+                   (unsigned long long)t.wrapAsks, (unsigned long long)t.wrapNoShows,
+                   (unsigned long long)t.tailTakeBacksN, (unsigned long long)t.lateTakeBacks);
+            CHECK(t.unretakeTookBack && t.wrapAsks == 1 && t.tailTakeBacksN == 1 &&
+                  t.wrapNoShows == 2 && t.stateAtSeek == (int)twLiveTail::State::Complete,
+                  "QBX-540 (8u): the ask withdrawn (Released, the cycle off), the take-back "
+                  "aboutToSeek() made then is UNRETAKEN too: the seek finds the tail Complete");
+            CHECK(t.lateTakeBacks == 0 && t.takeBackAsks == 0,
+                  "QBX-540 (8u): ...and restarts it from there as a seek before the claim: no "
+                  "ask at the seek, no late take-back");
+        }
+        // (11a)/(11b) QBX-540 (playback inv. 34 (6), [NC-34.8]): THE TWO
+        // DEFENSIVE GUARDS AT AN UNTICKETED SEEK (a re-root's seek, a caller
+        // that moves the engine without setGlobalLocatorPos(): (a)'s rules).
+        // The seek's own request reaches the pump first and keeps the queued
+        // run (tailSeekExpected_); the RT's jump follows.
+        // (11a) the jump lands WHILE THE PUMP RENDERS the wake that read the
+        // request, so the pump's own work ends past it (noteOwnWorkEnded()):
+        // the next wake sees a jump beyond the catch-up bound but within it of
+        // the pump's own work - QBX-453's excused catch-up, were it not that
+        // seek. It is never excused: a reposition, the tail restarted at the
+        // seek on the pump, bit-identical to the pump rendering the member.
+        {
+            Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.workerFirst = 40; k.workerStep = 1;
+            k.jumpInWake = true;
+            const Out t = restartCase("(11a) an unticketed seek's jump inside the pump's wake", k, true);
+            printf("  (11a) the jump made inside the wake: %d; catch-ups %llu, repositions %llu\n",
+                   (int)t.hookFired, (unsigned long long)t.catchUps,
+                   (unsigned long long)t.repositions);
+            CHECK(t.hookFired && t.catchUps == 0,
+                  "QBX-540 (11a): the jump after an unticketed seek's own request is never "
+                  "excused into a catch-up, though the pump's own work ended past it");
+        }
+        // (11b) the pump's ask after a wrap it did not see coming, an
+        // unticketed seek's own request before the monitor answers, and the
+        // RT's jump (forward 20 blocks) landing INSIDE the restart the answer
+        // lets the pump make: the restart renders its two blocks and stops -
+        // never on to the jumped clock (which would be the old timeline's
+        // frames, rendered on the live thread for nothing); the pump's next
+        // wake restarts the tail at the seek. Why stepped, not a sweep cell
+        // for (11a) and (11b): the sweep's seek requests AFTER its jump (the
+        // product's unticketed order is the request first), and both guards
+        // act only when the jump lands inside a chosen pump step - a
+        // position relative to the pump's own work the sweep's generated
+        // events do not choose.
+        {
+            Opt k; k.seekBack = 8 * BLOCK; k.afterBlocks = 90; k.cycleEnd = 8; k.cycleLen = 8;
+            k.workerFirst = 400; k.workerStep = 64; k.release = true; k.takeBack = 2;
+            k.takeBackDelay = 2; k.jumpInRestart = 20 * BLOCK;
+            const Out t = run(k);
+            show("(11b) an unticketed seek's jump inside the pump's restart", t);
+            printf("  (11b) the jump made inside the restart: %d (at %lld); the restart's reach "
+                   "%lld frames; pump restarts %llu, take-backs %llu (late %llu)\n",
+                   (int)t.hookFired, (long long)t.restartAt, (long long)t.restartReach,
+                   (unsigned long long)t.pumpRestarts, (unsigned long long)t.takeBacks,
+                   (unsigned long long)t.lateTakeBacks);
+            CHECK(t.hookFired && t.takeBacks == 1 && t.restartReach >= 2 * (std::int64_t)BLOCK &&
+                  t.restartReach <= 3 * (std::int64_t)BLOCK,
+                  "QBX-540 (11b): a restart made after an unticketed seek's own request does "
+                  "not render on past a clock that jumped by more than the catch-up bound");
+            CHECK(t.pumpRestarts == 2 && !t.cancelled && t.cancels == 0,
+                  "QBX-540 (11b): ...the pump's next wake restarts the tail at the seek, "
+                  "never cancelled");
         }
         // (9) QBX-481: a LATENT departing chain (the instrument into the CLAP
         // latency fixture, 1000 frames; Stay aligned to it): the worker

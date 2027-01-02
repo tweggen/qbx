@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-540 (playback inv. 34 (4), [NC-34.6]): THE TAKE-BACK KEEPS THE ARM'S
+  ORDER - the exclusion wired and the drain made BEFORE the ownership - so no
+  freeze in flight reaches a departing member it has just taken back.
+
+  SLiveMonitor::takeBackTail_() re-owns the members of a CLAIMED tail at a
+  seek after the hand-back (playback inv. 34 (c)), in the order of an arm
+  (shell inv. 104): the asset captures asked, the lane owned, the retake
+  window and the page hold, then applyExclusion() -> retireClosureNodes() ->
+  setClosureOwned(true), ownership last. This is live_arm_inflight_freeze's
+  fixture and seam, at the take-back instead of the arm:
+
+  The folder Fold (0) carries tw.test.clap.gain in slot 0 and holds two lanes:
+    Back  (0,0): test_autosaw.wav - frozen material;
+    Plain (0,1): tw.test.clap.sine, armed for MIDI (silent), monitor on.
+  Arming Plain makes Fold a top-level live member (the pump renders its gain);
+  disarming it while playing hands Fold and Plain to the tail, and the claim
+  gives them back to the freeze path: root pages hold Fold again. The
+  readahead is parked (set-readahead-hold) so the hand-back lasts, the claim
+  is waited for (wait-live-handback), and then `set-arm-interleave
+  mode="dependent"` pauses the revalidator and demands the root page at
+  393216 - a freeze of a page holding Fold, queued. The seek (set-locator)
+  is announced: aboutToSeek() takes the tail back. Its drain finds the
+  demand's nodes queued and releases the root mixer's node (schedule inv.
+  10); the seam resumes the revalidator as the ownership is taken and waits
+  for the demand. With the exclusion first the root no longer reads Fold:
+  no refusal. Ownership before the exclusion (the sabotage) lets the root's
+  legacy pull render Fold's gain after it was taken back: a refusal.
+
+  Why a qxa and not a sweep cell or a stepped playback_test case: the order
+  is the monitor's (SLiveMonitor, the shell), and what it protects is a
+  freeze of a root page in flight - the sweep models no frozen pages (plan 61
+  §7 sweep-model-limits) and both the sweep and playback_test model the
+  monitor instead of running it.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (Plain is a MIDI instrument track).
+-->
+<SActionScript version="1" name="live_takeback_inflight_freeze">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="384000"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 and 0,1. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Plain"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.gain" name="Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0,1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,1" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0,1" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <assert-live-plan contains="[Fold live=Plain frozen=Back]"/>
+    <!-- The disarm while playing; the hand-back held open by the parked
+         readahead, and the claim waited for. -->
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="0,1" armed="0"/>
+    <wait-live-handback stage="handback" timeoutMs="5000"/>
+    <!-- A freeze of a root page holding Fold, queued; then the seek takes
+         the tail back. -->
+    <set-arm-interleave trackPath="0,1" position="393216" mode="dependent"/>
+    <set-locator position="192000"/>
+    <set-arm-interleave expect="fired"/>
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="500"/>
+    <toggle-playback play="0"/>
+    <!-- The take-back was made (one), and no freeze rendered a processor it
+         had taken back. -->
+    <assert-input-meter trackPath="0,1" contains=" tailTakeBacks=1 "/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

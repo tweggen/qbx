@@ -1423,6 +1423,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # before it drains, so no freeze reaches what it takes
                   # (set-arm-interleave forces both windows).
                   live_arm_inflight_freeze
+                  # QBX-540 (playback inv. 34 (4)): the take-back of a claimed
+                  # tail keeps the arm's order (the same seam, at the seek).
+                  live_takeback_inflight_freeze
                   # QBX-477 (schedule inv. 17): a verify-at-publish retry
                   # never re-renders what the arm retired (a held node).
                   live_arm_retry_freeze)

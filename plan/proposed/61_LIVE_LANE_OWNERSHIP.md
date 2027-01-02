@@ -1489,13 +1489,14 @@ instead) - §3.7's case 2, accepted (QBX-543), gated for a cheap chase by
 - **Take-back paths gated by a unit case only.** (`s7:takeback-unit-only`)
   The late answer to a take-back ask (`playback_test` "QBX-454" (8l)) and the
   no-show of an anticipated wrap ((8x)) are gated by the unit case; no qxa
-  reaches either (playback inv. 34 (1)).
-- **Defensive take-back rules: gate owed, QBX-540.**
-  (`s7:gate-owed-takeback`) A take-back `aboutToSeek()` makes while the pump
-  withdraws an ask, the order inside the take-back (ownership last), and the
-  two defensive guards at a seek (`tailSeekExpected_`, the restart's
-  clock-jump bound) are reached by no sabotage arm (playback inv. 34 (1),
-  (4), (6)).
+  reaches either (playback inv. 34 (1)). So too, since QBX-540, a take-back
+  `aboutToSeek()` makes while the pump withdraws an ask ((8u); the sweep's
+  wrap has no cycle end on the clock) and the two defensive guards at an
+  unticketed seek, `tailSeekExpected_` ((11a)) and the restart's clock-jump
+  bound ((11b)), which act only when the RT's jump lands inside a chosen
+  pump step (playback inv. 34 (1), (6)); each has a sabotage arm that fails
+  its case alone. The order inside the take-back (inv. 34 (4)) is gated by
+  `live_takeback_inflight_freeze`.
 - **A seek the monitor is not told of.** (`s7:unannounced-seek-caller`) The
   product's only caller of `twSpeaker::requestSeek()` is
   `SApplication::setGlobalLocatorPos()`, which calls
@@ -1857,6 +1858,11 @@ job merge.)
   QBX-540, QBX-541, QBX-542, filed for it); U1 got its ticket (QBX-539) and
   is a failing-cell label. The §7 entries M8 added are listed under §7,
   each with its `s7:` anchor, for the author's signature.
+  CORRECTION (QBX-540, 2027-01-01): `s7:gate-owed-takeback` is paid and
+  gone. Inv. 34 (1) and (6) moved to `s7:takeback-unit-only` (stepped
+  `playback_test` cases (8u), (11a), (11b); O7's sweep cell does not reach
+  them, the reasons in inv. 34), and (4) to `qxa
+  live_takeback_inflight_freeze`.
 - **Tags, not prose parsing.** The M0 row's "each item gains its sweep cell
   id" was done by `SWEPT` paragraphs, which a checker cannot tie to an
   item; every item now carries `[NC-<inv>.<n>]` and one register row
